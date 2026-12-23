@@ -1,0 +1,4 @@
+# Carbon VI • VODKA native mod • restart the game after changing these.
+album_art = true
+world_radios = false
+diagnostics = false

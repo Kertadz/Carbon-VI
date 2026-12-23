@@ -1,0 +1,15 @@
+/target/
+/radio/asi/target/
+*.previous
+*.log
+*.enabled
+Clients/
+/dist/
+*.key
+*.library.json
+*.carbon-backup
+scripts/carbon_vi/covers/
+scripts/carbon_vi/fonts/
+scripts/carbon_vi/smtc_session.txt
+*.tmp
+*.part

@@ -1,0 +1,36 @@
+# Build, release, and repository settings
+
+## Build the Windows x64 archive
+
+Run the build from the repository root using PowerShell 7 and Rust 1.100.1 for Windows x64.
+
+```powershell
+./package.ps1 -ViseBundle 'C:/path/to/VISE-Phone-Glass.zip'
+```
+
+Supply the VISE Phone Glass bundle shipped with the previous full release, `CarbonVI/VISE-Phone-Glass.zip`. The packaging script verifies its SHA-256 before staging the files for the first-run installer. The full archive includes the original dependency ZIP for licenses and source provenance. Without `-ViseBundle`, the script builds the core archive for a setup that already has compatible VISE.
+
+To build with the network disabled:
+
+```powershell
+./package.ps1 -Offline -ViseBundle 'C:/path/to/VISE-Phone-Glass.zip'
+```
+
+Offline builds require cached Cargo dependencies. By default, the archives and `SHA256SUMS.txt` are written to `dist`. The binary archive includes the bilingual installation guide. The source archive includes the bilingual README, license notices, and release notes.
+
+## GitHub About
+
+**Description**
+
+> Spotify integration for the GTA VI in-game smartphone on PC, designed for Vodka Port.
+
+**Topics**
+
+`gta6` · `gtavi` · `spotify` · `vodka-port` · `carbon-vi` · `modding` · `gaming` · `music-player` · `vice-city`
+
+## Release checklist
+
+1. Use `RELEASE_NOTES.md` as the bilingual release description.
+2. Select **This is a pre-release** while Carbon VI is in alpha.
+3. Attach the full Windows x64 ZIP, the source ZIP, and `SHA256SUMS.txt`.
+4. Verify the archive name and hashes, then review the release draft before publication.
