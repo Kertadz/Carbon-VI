@@ -1,12 +1,28 @@
-<p align="center"><img src="scripts/carbon_vi/icon.png" width="104" alt="Carbon VI"></p>
-<h1 align="center">Carbon VI</h1>
+<p align="center"><img src="docs/media/banner.svg" width="100%" alt="Carbon VI"></p>
+
 <p align="center">
-  <a href="https://github.com/Kertadz/Carbon-VI/releases/tag/v1.0.0">Скачать v1.0.0</a> ·
-  <a href="README.md">English</a> ·
-  <a href="https://github.com/Kertadz/Carbon-VI/issues">Сообщить об ошибке</a>
+  <a href="https://github.com/Kertadz/Carbon-VI/releases/latest">Скачать</a> ·
+  <a href="#скриншоты">Скриншоты</a> ·
+  <a href="#документация">Документация</a> ·
+  <a href="#обратная-связь">Обратная связь</a> ·
+  <a href="README.md">English</a>
 </p>
 
 Carbon VI добавляет управление настольным Spotify в игровой телефон GTA VI на VODKA. В телефоне можно посмотреть название и обложку трека, управлять воспроизведением и выбрать выход звука.
+
+## Скриншоты
+
+<p><a href="docs/media/carbon-vi-player.jpg"><img src="docs/media/carbon-vi-player.jpg" width="100%" alt="Плеер Carbon VI с обложкой и управлением воспроизведением в игровом телефоне"></a></p>
+
+<table>
+  <tr>
+    <td align="center" width="50%"><a href="docs/media/carbon-vi-settings.jpg"><img src="docs/media/carbon-vi-settings.jpg" width="100%" alt="Настройки языка и анимаций"></a><br><sub>Настройки</sub></td>
+    <td align="center" width="50%"><a href="docs/media/carbon-vi-shortcuts.jpg"><img src="docs/media/carbon-vi-shortcuts.jpg" width="100%" alt="Назначаемые горячие клавиши"></a><br><sub>Горячие клавиши</sub></td>
+  </tr>
+  <tr>
+    <td align="center" colspan="2"><a href="docs/media/carbon-vi-phone.jpg"><img src="docs/media/carbon-vi-phone.jpg" width="50%" alt="Иконка Carbon VI выбрана на главном экране телефона"></a><br><sub>Carbon VI на главном экране телефона</sub></td>
+  </tr>
+</table>
 
 ## Возможности
 
@@ -15,16 +31,18 @@ Carbon VI добавляет управление настольным Spotify �
 - Регулировка громкости станции прямо из игры. В режиме «Напрямую» действует громкость Spotify в Windows.
 - Управление с клавиатуры, Xbox и DualSense. Интерфейс на русском и английском.
 
-## Установка через VODKA
+## Совместимость
 
 Нужны Windows 11 x64, VODKA со сборкой GTA VI Xbox 1.0.2.1 и настольный Spotify с выполненным входом. В полном ZIP есть компоненты VISE для игрового телефона.
 
-1. Скачайте **Carbon-VI-v1.0.0-Windows-x64.zip** со [страницы релиза](https://github.com/Kertadz/Carbon-VI/releases/tag/v1.0.0).
-2. Закройте игру. Откройте **VODKA → Моды → Открыть папку модов** и скопируйте туда `CarbonVI.asi`, `CarbonVI.toml` и папку `CarbonVI` из архива.
-3. Обновите список, включите нативные моды и Carbon VI, затем запустите игру. При чистой установке после первого запуска перезапустите игру один раз, чтобы VODKA загрузил компоненты телефона.
-4. Откройте Spotify на ПК, затем выберите **Carbon VI** в игровом телефоне рядом с шестерёнкой. Для радио выберите станцию **Carbon VI** в колесе радио.
+Мод работает через Windows без Spicetify и изменения файлов Spotify. Совместимость с другими портами зависит от их загрузчика ASI и поддержки VISE.
 
-Мод работает с обычным Spotify через Windows, без Spicetify и изменения файлов клиента. Совместимость с другими портами зависит от их загрузчика ASI и поддержки VISE. Подробнее в [руководстве по установке и диагностике](docs/INSTALL.md#русский).
+## Документация
+
+- [Установка, обновление и диагностика](docs/INSTALL.md#русский)
+- [Руководство по сборке и выпуску](docs/MAINTAINERS.md)
+
+Закройте игру, распакуйте полный ZIP для Windows x64 в **VODKA → Моды → Открыть папку модов** и включите Carbon VI. При чистой установке после первого запуска перезапустите игру один раз, чтобы загрузились компоненты телефона.
 
 ## Управление
 
@@ -34,12 +52,24 @@ Carbon VI добавляет управление настольным Spotify �
 | Выбрать | Клавиша выбора VODKA | A / Cross |
 | Назад | Клавиша возврата VODKA | B / Circle |
 
-На шкале громкости стрелки меняют громкость станции, а подтверждение выключает или возвращает звук. В разделе **Настройки → Горячие клавиши** можно назначить букву или цифру для открытия плеера, автонастройки радио в машине, переключения прямого режима, управления треками или выключения звука. По умолчанию клавиши не назначены.
+На шкале громкости стрелки меняют громкость станции, а подтверждение выключает или возвращает звук. Клавиши можно назначить в разделе **Настройки → Горячие клавиши**.
 
-## Авторы и обратная связь
+## Обратная связь
 
-Разработчик [Kertadz](https://github.com/Kertadz). При поддержке [UltraVPN](https://UltraVPN.uk) для пользователей из России.
+Нашли ошибку, появились вопросы или предложения?
 
-В отчёте об ошибке укажите версию VODKA и приложите нужный фрагмент журнала Carbon VI. [GitHub Issues](https://github.com/Kertadz/Carbon-VI/issues)
+- Разработчик — [Kertadz](https://github.com/Kertadz)
+- Telegram, основной способ связи — [@kertadz](https://t.me/kertadz)
+- [GitHub Issues](https://github.com/Kertadz/Carbon-VI/issues)
+
+## Спонсор проекта
+
+<p align="center">
+  <a href="https://UltraVPN.uk"><img src="docs/media/ultravpn.png" width="64" height="64" alt="UltraVPN"></a><br>
+  Carbon VI развивается при поддержке UltraVPN — независимого проекта, ориентированного исключительно на пользователей из России.<br>
+  <a href="https://UltraVPN.uk">Сайт</a> · <a href="https://ultraprovpnbot.t.me">Telegram</a>
+</p>
+
+## Лицензия и статус проекта
 
 Carbon VI — независимый фанатский проект под лицензией [MIT](LICENSE). Сведения о компонентах проекта находятся в [уведомлении о радио](radio/NOTICE.md) и [лицензиях сторонних компонентов](licenses). Carbon VI не связан со Spotify, Rockstar Games или Take-Two Interactive.

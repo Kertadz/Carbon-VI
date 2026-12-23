@@ -23,7 +23,7 @@ Close the game, save a copy of your `CarbonVI.toml`, then update the mod files f
 
 Keep Spotify Desktop running and signed in. Choose tracks and playlists in Spotify. The phone displays the current cover and controls playback through Windows media controls.
 
-If you used the optional extension in a previous Carbon VI release and need to restore Spotify, follow the [legacy recovery instructions](https://github.com/Kertadz/Carbon-VI/blob/v0.6.4/docs/INSTALL.md#spotify-desktop-and-optional-spicetify).
+If you used the optional extension in a previous Carbon VI release, see [Restore Spotify from an older Carbon VI backup](#restore-spotify-from-an-older-carbon-vi-backup).
 
 ### Controls and diagnostics
 
@@ -32,7 +32,7 @@ If you used the optional extension in a previous Carbon VI release and need to r
 - Assign shortcuts under **Settings → Keyboard shortcuts**. Press a letter or digit, or use **Choose from list**. Esc cancels keyboard capture. Vehicle tuning uses the game's radio control and requires a vehicle with a radio. Select Carbon VI in the radio wheel to use headphones.
 - Switch between **Radio** and **Direct** at the bottom of the player. Direct uses Spotify Desktop’s Windows audio output. You can turn Direct off entirely under **Settings → Allow Direct**.
 - If the tile is missing, verify VISE Phone Glass and read `vise.log`. If sound is missing, check the selected station and `CarbonVI.log`.
-- If VODKA reports `nvwgf2umx.dll+0xb1722c`, check **System → Logs → Open Logs Folder**. Compare a launch with DLSS Frame Generation disabled. A matching crash address has been reported with driver 621.47. [VODKA issue #4818](https://github.com/skuza-oss/vodka/issues/4818)
+- If VODKA reports `nvwgf2umx.dll+0xb1722c`, check **System → Logs → Open Logs Folder**. Compare a launch with DLSS Frame Generation disabled. A matching crash address has been reported with driver 621.47.
 
 Report issues to [Kertadz on Telegram](https://t.me/kertadz) or through [GitHub Issues](https://github.com/Kertadz/Carbon-VI/issues).
 
@@ -57,7 +57,7 @@ Carbon VI использует уже установленный VISE. Если 
 
 Оставьте Spotify запущенным и войдите в аккаунт. Треки и плейлисты выбираются в самом Spotify. Телефон показывает обложку текущего трека и управляет воспроизведением через медиакоманды Windows.
 
-Если вы применяли дополнительное расширение в старой версии Carbon VI и хотите восстановить Spotify, используйте [инструкцию для v0.6.4](https://github.com/Kertadz/Carbon-VI/blob/v0.6.4/docs/INSTALL.md#настольный-spotify-и-дополнительный-spicetify).
+Если вы применяли дополнительное расширение в старой версии Carbon VI, см. [восстановление Spotify из резервной копии](#восстановление-spotify-из-старой-резервной-копии).
 
 ### Управление и диагностика
 
@@ -66,6 +66,27 @@ Carbon VI использует уже установленный VISE. Если 
 - Горячие клавиши назначаются в **Настройки → Горячие клавиши**. Можно нажать букву или цифру либо выбрать из списка. Esc отменяет захват. Автовыбор станции требует машину с радио. Для наушников выберите Carbon VI в колесе радио.
 - Переключайте **Радио** и **Напрямую** внизу плеера. В прямом режиме Spotify звучит через Windows. Этот режим можно отключить в пункте **Настройки → Разрешить прямой режим**.
 - Если иконка отсутствует, проверьте VISE Phone Glass и `vise.log`. Если нет звука, проверьте выбранную станцию и `CarbonVI.log`.
-- Если VODKA сообщает о сбое в `nvwgf2umx.dll+0xb1722c`, откройте **Система → Журналы → Открыть папку журналов** и сравните с запуском при выключенной генерации кадров DLSS. Такой же адрес сбоя встречался на драйвере 621.47. [Отчёт VODKA #4818](https://github.com/skuza-oss/vodka/issues/4818)
+- Если VODKA сообщает о сбое в `nvwgf2umx.dll+0xb1722c`, откройте **Система → Журналы → Открыть папку журналов** и сравните с запуском при выключенной генерации кадров DLSS. Такой же адрес сбоя встречался на драйвере 621.47.
 
 Об ошибках можно сообщить [Kertadz в Telegram](https://t.me/kertadz) или через [GitHub Issues](https://github.com/Kertadz/Carbon-VI/issues).
+
+## Restore Spotify from an older Carbon VI backup
+
+These steps use the backup and Spicetify executable saved by an earlier Carbon VI release. Close Spotify, open that release’s installed `CarbonVI` folder in PowerShell 7.4 or newer, and run the [command below](#restore-command--команда-восстановления). Start Spotify normally when it finishes.
+
+## Восстановление Spotify из старой резервной копии
+
+Для этих шагов нужны резервная копия и исполняемый файл Spicetify, сохранённые старой версией Carbon VI. Закройте Spotify, откройте папку `CarbonVI` той версии в PowerShell 7.4 или новее и выполните [команду ниже](#restore-command--команда-восстановления). После завершения откройте Spotify обычным способом.
+
+### Restore command · Команда восстановления
+
+```powershell
+$profileRoot = Join-Path $env:APPDATA 'CarbonVI'
+Start-Process -FilePath (Resolve-Path './Spicetify/spicetify.exe').Path `
+    -ArgumentList '--no-restart', 'restore' -Wait -NoNewWindow `
+    -Environment @{
+        APPDATA = $profileRoot
+        SPICETIFY_CONFIG = Join-Path $profileRoot 'spicetify'
+        SPICETIFY_STATE = $null
+    }
+```
