@@ -140,11 +140,15 @@ fn nap(ms: u64) -> bool {
 fn run() {
     let _dead = DeadOnPanic;
     unsafe { let _ = CoInitializeEx(None, COINIT_MULTITHREADED); }
-    let mut dsp = Dsp::new();
+    let mut dsp = (!cfg!(feature = "light")).then(Dsp::new);
     let mut last_err = String::new();
     let mut announced = 0u32;
     let mut restarts = 0u32;
     while !STOP.load(Ordering::SeqCst) {
+        if !capture_requested() {
+            if !nap(100) { break; }
+            continue;
+        }
         let Some(pid) = spotify_root() else {
             if announced != 1 { log("beat: player is not running; waiting"); announced = 1; }
             if !nap(2000) { break; }
@@ -167,12 +171,16 @@ fn run() {
                     break;
                 }
                 log(&format!("beat: capture restarted after the bug above ({restarts} of {RESTARTS})"));
-                dsp = Dsp::new();
+                dsp = (!cfg!(feature = "light")).then(Dsp::new);
                 if !nap(1000) { break; }
             }
         }
     }
     unsafe { CoUninitialize(); }
+}
+
+fn capture_requested() -> bool {
+    !cfg!(feature = "light") || crate::link::tuned()
 }
 
 /// The Spotify.exe whose parent is not a Spotify.exe (its tree holds the audio).
@@ -237,7 +245,7 @@ impl IAgileObject_Impl for Done_Impl {}
 struct BlobVariant { vt: u16, r1: u16, r2: u16, r3: u16, cb: u32, _pad: u32, p: *const u8 }
 
 /// Capture until Spotify exits, an error happens or stop() is called.
-unsafe fn capture(pid: u32, dsp: &mut Dsp) -> Result<(), String> {
+unsafe fn capture(pid: u32, dsp: &mut Option<Dsp>) -> Result<(), String> {
     let proc_h = OpenProcess(PROCESS_SYNCHRONIZE, 0, pid);
     if proc_h.is_null() { return Err(format!("OpenProcess({pid}) failed")); }
     let ev = CreateEventW(std::ptr::null(), 0, 0, std::ptr::null());
@@ -251,7 +259,7 @@ impl Drop for Handles {
     fn drop(&mut self) { for &h in &self.0 { if !h.is_null() { unsafe { CloseHandle(h); } } } }
 }
 
-unsafe fn capture_with(pid: u32, proc_h: usize, ev: usize, dsp: &mut Dsp) -> Result<(), String> {
+unsafe fn capture_with(pid: u32, proc_h: usize, ev: usize, dsp: &mut Option<Dsp>) -> Result<(), String> {
     if ev == 0 { return Err("CreateEvent failed".into()); }
     let activation = Activation::new()?;
     let done = activation.event;
@@ -288,10 +296,10 @@ unsafe fn capture_with(pid: u32, proc_h: usize, ev: usize, dsp: &mut Dsp) -> Res
     client.Start().map_err(|e| format!("Start: {e}"))?;
     let _ready = CaptureReady::new(&CAPTURE_READY); // cleared on errors, normal exit and panic
     let mut res = Ok(());
-    let mut mono: Vec<f32> = Vec::with_capacity(4096);
+    let mut mono = Vec::with_capacity(if dsp.is_some() { 4096 } else { 0 });
     let mut stereo: Vec<f32> = Vec::with_capacity(8192);
-    let mut around = Around::new(crate::inject::capture_gain(), crate::inject::volume_gen());
-    while !STOP.load(Ordering::SeqCst) {
+    let mut around = (!cfg!(feature = "light")).then(|| Around::new(crate::inject::capture_gain(), crate::inject::volume_gen()));
+    while !STOP.load(Ordering::SeqCst) && capture_requested() {
         if WaitForSingleObject(proc_h as _, 0) == WAIT_OBJECT_0 { log("beat: player exited"); break; }
         WaitForSingleObject(ev as _, 100);
         loop {
@@ -302,21 +310,26 @@ unsafe fn capture_with(pid: u32, proc_h: usize, ev: usize, dsp: &mut Dsp) -> Res
             mono.clear();
             let comp = crate::inject::capture_gain(); // 1, or 1/V_LOW while Spotify is lowered
             let now = now_s();
-            let around_line; // logged after the buffer is released (the log writes a file)
-            if flags & (AUDCLNT_BUFFERFLAGS_SILENT.0 as u32) != 0 || data.is_null() {
-                mono.resize(frames as usize, 0.0);
-                around_line = around.push(None, frames as usize, comp, crate::inject::volume_gen());
-                crate::inject::push(None, frames as usize, now);
+            let samples = if flags & (AUDCLNT_BUFFERFLAGS_SILENT.0 as u32) != 0 || data.is_null() {
+                None
             } else {
                 let s = std::slice::from_raw_parts(data as *const f32, frames as usize * 2);
                 clean_samples(s, &mut stereo);
-                mono.extend(stereo.chunks_exact(2).map(|c| (c[0] * 0.5 + c[1] * 0.5) * comp));
-                around_line = around.push(Some(&stereo), frames as usize, comp, crate::inject::volume_gen());
-                crate::inject::push(Some(&stereo), frames as usize, now);
-            }
+                Some(stereo.as_slice())
+            };
             let _ = cap.ReleaseBuffer(frames);
-            if let Some(l) = around_line { log(&l); }
-            dsp.push(&mono, qpc as f64 * 1e-7, flags & (AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY.0 as u32) != 0);
+            crate::inject::push(samples, frames as usize, now);
+            if let Some(around) = &mut around {
+                if let Some(line) = around.push(samples, frames as usize, comp, crate::inject::volume_gen()) { log(&line); }
+            }
+            if let Some(dsp) = dsp.as_mut() {
+                if let Some(samples) = samples {
+                    mono.extend(samples.chunks_exact(2).map(|c| (c[0] * 0.5 + c[1] * 0.5) * comp));
+                } else {
+                    mono.resize(frames as usize, 0.0);
+                }
+                dsp.push(&mono, qpc as f64 * 1e-7, flags & (AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY.0 as u32) != 0);
+            }
         }
         if res.is_err() { break; }
     }

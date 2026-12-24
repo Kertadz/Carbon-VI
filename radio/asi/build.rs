@@ -29,6 +29,9 @@ fn collect(root: &Path, dir: &Path, output: &mut Vec<(String, String)>) -> io::R
 }
 
 fn main() -> io::Result<()> {
+    if env::var_os("CARGO_FEATURE_LIGHT").is_some() {
+        return Ok(());
+    }
     println!("cargo:rerun-if-env-changed=CARBON_VISE_RUNNER");
     let mut files = Vec::new();
     if let Some(dir) = env::var_os("CARBON_VISE_RUNNER") {

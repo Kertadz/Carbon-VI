@@ -1,10 +1,11 @@
 param(
     [string]$Artifacts = "$PSScriptRoot/dist",
     [string]$ViseBundle,
-    [switch]$Offline
+    [switch]$Offline,
+    [switch]$LightOnly
 )
 $ErrorActionPreference = 'Stop'
-if ($ViseBundle) { $ViseBundle = (Resolve-Path -LiteralPath $ViseBundle).Path }
+if ($ViseBundle -and !$LightOnly) { $ViseBundle = (Resolve-Path -LiteralPath $ViseBundle).Path }
 Set-Location $PSScriptRoot
 $Artifacts = [IO.Path]::GetFullPath($Artifacts, $PSScriptRoot)
 $version = (Get-Content -LiteralPath 'Cargo.toml' | Select-String '^version = "([^"]+)"$').Matches.Groups[1].Value
@@ -13,6 +14,27 @@ $target = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path 
 $env:CARGO_TARGET_DIR = [IO.Path]::GetFullPath($target)
 if ($Offline) { $env:CARGO_NET_OFFLINE='true' }
 $staging=Join-Path $env:CARGO_TARGET_DIR ('radio-packages-'+[guid]::NewGuid().ToString('N'))
+$release=Join-Path $env:CARGO_TARGET_DIR 'release'
+New-Item -ItemType Directory -Force $Artifacts | Out-Null
+
+cargo build --manifest-path radio/asi/Cargo.toml --locked --release --lib --features light
+if ($LASTEXITCODE) { throw 'Light build failed' }
+$lightStage = Join-Path $staging 'light'
+$lightData = Join-Path $lightStage 'CarbonVI-Light'
+New-Item -ItemType Directory -Force (Join-Path $lightData 'radio') | Out-Null
+Copy-Item -LiteralPath (Join-Path $release 'carbon_radio.dll') -Destination (Join-Path $lightStage 'CarbonVI-Light.asi')
+Copy-Item -LiteralPath 'docs/INSTALL-LIGHT.md','LICENSE' -Destination $lightData
+New-Item -ItemType Directory -Force (Join-Path $lightData 'licenses') | Out-Null
+Copy-Item -LiteralPath 'licenses/Radio-dependencies.txt','licenses/windows-sys-MIT.txt','licenses/LimPack.txt','licenses/c4k3ss.txt' -Destination (Join-Path $lightData 'licenses')
+Copy-Item -LiteralPath 'radio/NOTICE.md','radio/LICENSE' -Destination (Join-Path $lightData 'radio')
+$lightName = "Carbon-VI-v$version-Windows-x64-Light.zip"
+$lightZip = Join-Path $Artifacts $lightName
+Compress-Archive -Path "$lightStage/*" -DestinationPath $lightZip -Force
+$lightHash = (Get-FileHash -LiteralPath $lightZip -Algorithm SHA256).Hash.ToLowerInvariant()
+$lightChecksum = "$lightHash  $lightName"
+$lightChecksum | Set-Content -LiteralPath "$lightZip.sha256" -Encoding ascii
+if ($LightOnly) { return }
+
 if ($ViseBundle) {
     if ((Get-FileHash -LiteralPath $ViseBundle).Hash -ne '0eaf0a7413d546b18dd31c8d89dbbf1aaeac02984e3ae8bdbc88538f84c0d513') {
         throw 'VISE bundle checksum mismatch'
@@ -30,8 +52,6 @@ cargo test --manifest-path radio/asi/Cargo.toml --locked --lib -- --skip live
 if ($LASTEXITCODE) {throw 'Radio tests failed'}
 cargo build --manifest-path radio/asi/Cargo.toml --locked --release --lib
 if ($LASTEXITCODE) {throw 'Radio build failed'}
-$release=Join-Path $env:CARGO_TARGET_DIR 'release'
-New-Item -ItemType Directory -Force $Artifacts | Out-Null
 $hashes = & {
     $base=Join-Path $staging "Spotify"
     $data=Join-Path $base 'CarbonVI'
@@ -75,4 +95,4 @@ if (Test-Path -LiteralPath $sourceZip) { Remove-Item -LiteralPath $sourceZip }
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 [IO.Compression.ZipFile]::CreateFromDirectory($stageSource, $sourceZip)
 $sourceHash = (Get-FileHash -LiteralPath $sourceZip -Algorithm SHA256).Hash.ToLowerInvariant()
-(@($hashes) + "$sourceHash  $sourceName") | Set-Content -LiteralPath (Join-Path $Artifacts 'SHA256SUMS.txt') -Encoding ascii
+(@($hashes) + $lightChecksum + "$sourceHash  $sourceName") | Set-Content -LiteralPath (Join-Path $Artifacts 'SHA256SUMS.txt') -Encoding ascii

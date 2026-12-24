@@ -16,6 +16,7 @@ pub fn gain() -> f32 {
     level * level
 }
 
+#[cfg(not(feature = "light"))]
 pub fn configured() -> bool {
     crate::our_dir().join("CarbonVI/spotify.enabled").is_file()
 }

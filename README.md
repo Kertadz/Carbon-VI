@@ -10,6 +10,8 @@
 
 Carbon VI brings Spotify Desktop controls to the in-game phone in GTA VI on VODKA. See the track and cover art, control playback, and choose where the music plays.
 
+**Carbon VI Light** routes the sound already playing in Spotify Desktop to the Carbon VI station. It ships as a single ASI and runs without the phone app or VISE. Get the Light ZIP from [Releases](https://github.com/Kertadz/Carbon-VI/releases/tag/v1.0.0) and follow the [Light installation guide](docs/INSTALL-LIGHT.md#english).
+
 ## Screenshots
 
 <p><a href="docs/media/carbon-vi-player.jpg"><img src="docs/media/carbon-vi-player.jpg" width="100%" alt="Carbon VI player with album art and playback controls on the in-game phone"></a></p>

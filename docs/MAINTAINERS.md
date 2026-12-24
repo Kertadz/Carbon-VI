@@ -18,6 +18,8 @@ To build with the network disabled:
 
 Offline builds require cached Cargo dependencies. By default, the archives and `SHA256SUMS.txt` are written to `dist`. The binary archive includes the bilingual installation guide. The source archive includes the bilingual README, license notices, and release notes.
 
+The build also produces the Light archive and its `.zip.sha256` checksum. To build only Light without compiling the phone plugin or supplying the VISE bundle, run `./package.ps1 -LightOnly`.
+
 ## GitHub About
 
 **Description**
@@ -32,5 +34,5 @@ Offline builds require cached Cargo dependencies. By default, the archives and `
 
 1. Use `RELEASE_NOTES.md` as the bilingual release description.
 2. Select **This is a pre-release** while Carbon VI is in alpha.
-3. Attach the full Windows x64 ZIP, the source ZIP, and `SHA256SUMS.txt`.
+3. Attach the full and Light Windows x64 ZIPs, the source ZIP, and `SHA256SUMS.txt`.
 4. Verify the archive name and hashes, then review the release draft before publication.

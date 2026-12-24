@@ -171,7 +171,39 @@ fn carbon_phone_pause_survives_polling(){
 }
 fn run() {
     // Core Audio (inject.rs, Spotify's session volume) needs COM on this thread; WinRT works in the same MTA
-    unsafe { let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED); }
+    let com = unsafe { windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED) };
+    if let Err(error) = com.ok() {
+        log(&format!("link: COM initialization failed: {error}"));
+        return;
+    }
+    if cfg!(feature = "light") {
+        run_light();
+    } else {
+        run_full();
+    }
+    unsafe { windows::Win32::System::Com::CoUninitialize(); }
+}
+
+fn run_light() {
+    let mut volume = crate::inject::SpotifyVolume::new();
+    while !STOP.load(Ordering::Acquire) {
+        let station = update_station();
+        let active = (station.selected || station.audible) && crate::inject::installed();
+        TUNED.store(active, Ordering::Release);
+        let capture_ready = active && crate::beat::available();
+        volume.tick(capture_ready, false, true, false);
+        let routed = capture_ready && crate::inject::feeding();
+        if ROUTED.swap(routed, Ordering::AcqRel) && !routed {
+            crate::inject::discard_radio();
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    TUNED.store(false, Ordering::Release);
+    ROUTED.store(false, Ordering::Release);
+    volume.shutdown();
+}
+
+fn run_full() {
     let toml = std::fs::read_to_string(crate::our_dir().join("CarbonVI.toml")).unwrap_or_default();
     let lufs = toml_num(&toml, "local_files_lufs").filter(|v| (-30.0..=-5.0).contains(v)).unwrap_or(-14.0);
     let loud = crate::loud::Loud::new(false, lufs);
@@ -220,7 +252,6 @@ fn run() {
     l.mgr = None;
     l.vol.shutdown();
     drop(l);
-    unsafe { windows::Win32::System::Com::CoUninitialize(); }
 }
 
 /// The game ran wave players of our station this long ago at most: some receiver is playing it.
@@ -302,6 +333,34 @@ fn want_now() -> bool {
     by_radio || game_counts(plays, own, WORLD_RADIOS.load(Ordering::Relaxed))
 }
 
+struct Station {
+    powered: bool,
+    selected: bool,
+    audible: bool,
+    own_receiver: bool,
+}
+
+fn update_station() -> Station {
+    let image = crate::image_base();
+    let radio = if image != 0 { radio_object(image) } else { 0 };
+    let clone = crate::setup::CLONE.load(Ordering::Relaxed);
+    let (current, powered) = if radio != 0 {
+        (unsafe { player_station(image, radio) }, radio_on(radio))
+    } else {
+        (0, false)
+    };
+    let selected = clone != 0 && current == clone && powered;
+    let plays = clone != 0 && game_plays_us();
+    let other = powered && current != 0 && current != clone;
+    let (now, prev) = (uptime_ms(), TICK_AT_MS.load(Ordering::Relaxed));
+    let own_at = own_credit(selected, other, plays, OWN_AT_MS.load(Ordering::Relaxed), prev, now);
+    OWN_AT_MS.store(own_at, Ordering::Relaxed);
+    TICK_AT_MS.store(now, Ordering::Relaxed);
+    let own_receiver = plays && own_alive(own_at, prev, now);
+    let audible = game_counts(plays, own_receiver, WORLD_RADIOS.load(Ordering::Relaxed));
+    Station { powered, selected, audible, own_receiver }
+}
+
 impl Link {
     /// Publish metadata before artwork or accessibility lookups can stall this tick; enrich artists later.
     fn publish_song(&mut self, title: &str, artist: &str) {
@@ -333,20 +392,7 @@ impl Link {
     }
 
     fn tick(&mut self) -> windows::core::Result<()> {
-        let image = crate::image_base();
-        let r = if image != 0 { radio_object(image) } else { 0 };
-        let clone = crate::setup::CLONE.load(Ordering::Relaxed);
-        // the player's car radio, driver or passenger (current_station alone is 0 for a passenger)
-        let (cur, on) = if r != 0 { (unsafe { player_station(image, r) }, radio_on(r)) } else { (0, false) };
-        let by_radio = clone != 0 && cur == clone && on;
-        let plays = clone != 0 && game_plays_us(); // game_plays_us always runs once set up: it follows the hit count
-        let other = on && cur != 0 && cur != clone; // the player's radio on another station
-        let (now, prev) = (uptime_ms(), TICK_AT_MS.load(Ordering::Relaxed));
-        let own_at = own_credit(by_radio, other, plays, OWN_AT_MS.load(Ordering::Relaxed), prev, now);
-        OWN_AT_MS.store(own_at, Ordering::Relaxed);
-        TICK_AT_MS.store(now, Ordering::Relaxed);
-        let own = plays && own_alive(own_at, prev, now);
-        let by_game = game_counts(plays, own, WORLD_RADIOS.load(Ordering::Relaxed));
+        let Station { powered: on, selected: by_radio, audible: by_game, own_receiver: own } = update_station();
         let radio_want = by_radio || by_game;
         TUNED.store(radio_want, Ordering::Release);
         PLAYER_SELECTED.store(by_radio, Ordering::Release);

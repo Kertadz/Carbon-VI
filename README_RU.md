@@ -10,6 +10,8 @@
 
 Carbon VI добавляет управление настольным Spotify в игровой телефон GTA VI на VODKA. В телефоне можно посмотреть название и обложку трека, управлять воспроизведением и выбрать выход звука.
 
+**Carbon VI Light** выводит звук уже запущенного Spotify на станцию Carbon VI. Для установки нужен один ASI, без приложения в игровом телефоне и VISE. ZIP доступен на [странице релиза](https://github.com/Kertadz/Carbon-VI/releases/tag/v1.0.0). [Инструкция для Light](docs/INSTALL-LIGHT.md#русский)
+
 ## Скриншоты
 
 <p><a href="docs/media/carbon-vi-player.jpg"><img src="docs/media/carbon-vi-player.jpg" width="100%" alt="Плеер Carbon VI с обложкой и управлением воспроизведением в игровом телефоне"></a></p>

@@ -32,6 +32,7 @@ pub mod diag;
 pub mod files;
 pub mod art;
 pub mod carbon;
+#[cfg(not(feature = "light"))]
 mod deploy;
 pub mod pad;
 mod hidpad;
@@ -61,9 +62,9 @@ static mut OUR_MODULE: HMODULE = std::ptr::null_mut();
 static ACTIVE: AtomicBool = AtomicBool::new(false);
 static mut INSTANCE: HANDLE = std::ptr::null_mut();
 
-/// Log file next to the DLL: vi_radio.log (append).
+/// Log file next to the DLL (append).
 pub fn log(msg: &str) {
-    let path = our_dir().join("CarbonVI.log");
+    let path = our_dir().join(if cfg!(feature = "light") { "CarbonVI-Light.log" } else { "CarbonVI.log" });
     if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
         let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
         let _ = writeln!(f, "{:>6} {}", t % 100000, msg);
@@ -285,7 +286,14 @@ unsafe extern "system" fn main_thread(_: *mut core::ffi::c_void) -> u32 {
 }
 
 fn start_up() -> u32 { unsafe {
-    log(&format!("Carbon VI {} loaded from {}", env!("CARGO_PKG_VERSION"), our_dir().display()));
+    let edition = if cfg!(feature = "light") { "Carbon VI Light" } else { "Carbon VI" };
+    log(&format!("{edition} {} loaded from {}", env!("CARGO_PKG_VERSION"), our_dir().display()));
+    #[cfg(not(feature = "light"))]
+    if !carbon::configured() {
+        log("Carbon VI: missing provider flags in CarbonVI beside the ASI");
+        RUNNING.store(false, Ordering::SeqCst);
+        return 1;
+    }
     // one active copy per game process
     let name: Vec<u16> = format!("Local\\vi_radio_{}", std::process::id()).encode_utf16().chain(Some(0)).collect();
     let h = CreateMutexW(std::ptr::null(), 0, name.as_ptr());
@@ -296,8 +304,7 @@ fn start_up() -> u32 { unsafe {
         return 1;
     }
     INSTANCE = h; ACTIVE.store(true, Ordering::SeqCst);
-    let configured = carbon::configured();
-    if !configured { log("Carbon VI: missing provider flags in CarbonVI beside the ASI"); return 1; }
+    #[cfg(not(feature = "light"))]
     if let Err(e) = deploy::prepare() { log(&format!("Carbon VI phone: {e}")); }
     // Let the phone load its resources only after setup has finished.
     carbon::enable();
@@ -349,11 +356,14 @@ fn start_up() -> u32 { unsafe {
     retry("patch_ui", 30, 2, || setup::patch_ui(r));
     if retry("set_name", 6, 10, || setup::set_name("Carbon VI")).is_some() { game::set_changed(r); }
     // in-car dancing on our station (fake stream for the dance call sites, see dance.rs)
-    if let Err(e) = dance::install(base, clone) { log(&format!("dance: {e}")); }
+    if !cfg!(feature = "light") {
+        if let Err(e) = dance::install(base, clone) { log(&format!("dance: {e}")); }
+    }
     // item 3: Spotify's audio through the game's wave players (inject.rs; the link lowers Spotify's own output)
     if let Err(e) = inject::install(base, clone) { log(&format!("inject: {e}")); }
     // item 5: the dance follows the Spotify song's tempo (beat.rs captures Spotify's audio, and feeds inject's ring)
     beat::start();
+    if cfg!(feature = "light") { link::start(); }
     // step 3: the wheel icon (embedded PNG, optionally overridden by icon_rgba.bin next to the DLL); 1/2/8 = not there yet.
     // The slot swap follows in the loop at the end (icon::keep).
     retry("icon", 24, 5, || match icon::vi_icon_install(std::ptr::null()) {
@@ -362,10 +372,10 @@ fn start_up() -> u32 { unsafe {
         rc => { log(&format!("icon install failed: {rc} (not retried)")); Ok(()) }
     });
     // step 4: song title + artist on the wheel
-    if let Err(e) = songs::install(base) { log(&format!("Carbon VI metadata: {e}")); }
-    // step 5: the Spotify link (play/pause by station, song text, dance gate), in-process. Also without the song text:
-    // before v0.3.2-rc.4 a failed songs::install (another mod's hook in the way, issues #8/#10) left the station silent
-    link::start();
+    if !cfg!(feature = "light") {
+        if let Err(e) = songs::install(base) { log(&format!("Carbon VI metadata: {e}")); }
+        link::start();
+    }
     // from here on: keep our icon in The Vault's slot (the game streams that icon in when the wheel first shows our
     // row, and may stream it again later) until an unload asks us to stop (vi_link_stop -> QUIT)
     while !QUIT.load(Ordering::SeqCst) {
