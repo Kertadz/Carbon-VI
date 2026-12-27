@@ -1,6 +1,6 @@
 [package]
 name = "carbon_radio"
-version = "1.0.0"
+version = "1.1.0"
 edition = "2021"
 description = "Carbon VI radio for the VODKA native mod loader"
 license = "MIT"
@@ -10,6 +10,8 @@ crate-type = ["cdylib"]
 
 [features]
 light = []
+spotify-only = []
+yandex-only = []
 
 [dependencies]
 windows-sys = { version = "0.59", features = [

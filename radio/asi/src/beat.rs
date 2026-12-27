@@ -55,7 +55,11 @@ static UNLOAD_BLOCKED: AtomicBool = AtomicBool::new(false);
 /// Panics in the capture (lib.rs log_panics) restarted with a fresh tracker before it stops for good.
 const RESTARTS: u32 = 3;
 
-pub fn available() -> bool { CAPTURE_READY.load(Ordering::SeqCst) && !DEAD.load(Ordering::SeqCst) }
+static CAPTURE_SOURCE: AtomicU32 = AtomicU32::new(0);
+pub fn available() -> bool {
+    CAPTURE_READY.load(Ordering::SeqCst) && !DEAD.load(Ordering::SeqCst)
+        && CAPTURE_SOURCE.load(Ordering::Acquire) == crate::carbon::generation()
+}
 
 struct CaptureReady<'a>(&'a AtomicBool);
 impl<'a> CaptureReady<'a> {
@@ -129,9 +133,11 @@ pub fn stop() -> bool {
 pub fn running() -> bool { !can_unload() || THREAD.try_lock().map(|t| t.is_some()).unwrap_or(true) }
 
 fn nap(ms: u64) -> bool {
+    let player = crate::carbon::generation();
     let t0 = Instant::now();
     while t0.elapsed() < Duration::from_millis(ms) {
         if STOP.load(Ordering::SeqCst) { return false; }
+        if player != crate::carbon::generation() { break; }
         std::thread::sleep(Duration::from_millis(50));
     }
     !STOP.load(Ordering::SeqCst)
@@ -149,11 +155,17 @@ fn run() {
             if !nap(100) { break; }
             continue;
         }
+        let generation = crate::carbon::generation();
         let Some(pid) = spotify_root() else {
             if announced != 1 { log("beat: player is not running; waiting"); announced = 1; }
             if !nap(2000) { break; }
             continue;
         };
+        if generation != crate::carbon::generation() { continue; }
+        if CAPTURE_SOURCE.swap(generation, Ordering::AcqRel) != generation {
+            dsp = (!cfg!(feature = "light")).then(Dsp::new);
+            BPM.store(0, Ordering::Relaxed);
+        }
         if announced != pid { log(&format!("beat: capturing selected player audio (process tree of pid {pid})")); announced = pid; }
         // a panic in here (logged by the hook) drops the capture's COM objects on the way out; the tracker it left
         // half-updated is replaced
@@ -299,7 +311,7 @@ unsafe fn capture_with(pid: u32, proc_h: usize, ev: usize, dsp: &mut Option<Dsp>
     let mut mono = Vec::with_capacity(if dsp.is_some() { 4096 } else { 0 });
     let mut stereo: Vec<f32> = Vec::with_capacity(8192);
     let mut around = (!cfg!(feature = "light")).then(|| Around::new(crate::inject::capture_gain(), crate::inject::volume_gen()));
-    while !STOP.load(Ordering::SeqCst) && capture_requested() {
+    while !STOP.load(Ordering::SeqCst) && capture_requested() && available() {
         if WaitForSingleObject(proc_h as _, 0) == WAIT_OBJECT_0 { log("beat: player exited"); break; }
         WaitForSingleObject(ev as _, 100);
         loop {

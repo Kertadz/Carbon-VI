@@ -6,7 +6,7 @@ use windows::Graphics::Imaging::{
 use windows::Storage::Streams::{DataReader, DataWriter, InMemoryRandomAccessStream};
 
 const SIDE: u32 = 432;
-const RADIUS: u32 = 8;
+const RADIUS: u32 = 26;
 
 pub(crate) fn prepare(bytes: &[u8]) -> Option<Vec<u8>> {
     let stream = InMemoryRandomAccessStream::new().ok()?;

@@ -11,5 +11,6 @@ Clients/
 scripts/carbon_vi/covers/
 scripts/carbon_vi/fonts/
 scripts/carbon_vi/smtc_session.txt
+scripts/carbon_vi/smtc_yandex.txt
 *.tmp
 *.part

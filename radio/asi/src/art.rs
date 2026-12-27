@@ -39,6 +39,15 @@ impl Art {
         Art { on, key: String::new(), started: None, next: 0, last_err: String::new(), decoded: None }
     }
 
+    pub fn clear(&mut self) {
+        self.key.clear();
+        self.started = None;
+        self.decoded = None;
+        if self.on && crate::icon::art_target().is_some() {
+            crate::icon::show_art(None);
+        }
+    }
+
     /// A read is due now (the link loop wakes up for it). Only in the song's read window: a tick that never gets to
     /// tick() (Spotify closed) does not keep the loop awake after it.
     pub fn due(&self) -> bool {
@@ -50,12 +59,18 @@ impl Art {
     pub fn tick(&mut self, props: &Props, key: &str) {
         if !self.on { return; }
         if key != self.key {
+            self.clear();
             self.key = key.to_string();
             self.started = Some(Instant::now());
             self.next = 0;
         }
         let Some(start) = self.started else { return };
-        if self.next >= FETCH_AT.len() || start.elapsed() < FETCH_AT[self.next] { return; }
+        if self.next >= FETCH_AT.len() {
+            // Recover from delayed artwork without polling the thumbnail every tick.
+            if start.elapsed() < Duration::from_secs(20) { return; }
+            self.started = Some(Instant::now());
+            self.next = FETCH_AT.len() - 1;
+        } else if start.elapsed() < FETCH_AT[self.next] { return; }
         // skip reads that are already late (a stalled tick): one read now stands for them
         while self.next + 1 < FETCH_AT.len() && start.elapsed() >= FETCH_AT[self.next + 1] { self.next += 1; }
         let last = self.next + 1 == FETCH_AT.len();

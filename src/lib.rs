@@ -7,7 +7,9 @@ mod client;
 mod cover;
 mod engine;
 mod input;
+mod player;
 mod radio;
+mod volume;
 pub mod smtc;
 
 // ---- VISE C ABI (sdk/include/vise.h, ABI 1.3 subset) ----
@@ -254,46 +256,52 @@ extern "system" {
     fn GetModuleHandleExW(flags: u32, addr: *const u16, out: *mut *mut c_void) -> i32;
     fn GetModuleFileNameW(module: *mut c_void, buf: *mut u16, len: u32) -> u32;
 }
-pub fn scripts_dir() -> PathBuf {
-    static DIR: OnceLock<PathBuf> = OnceLock::new();
+fn packaged_scripts(module: &std::path::Path) -> Option<PathBuf> {
+    if !module.is_absolute() { return None; }
+    let plugins = module.parent()?;
+    let root = plugins.parent()?;
+    let data = root.parent()?;
+    if !plugins.file_name()?.eq_ignore_ascii_case("plugins")
+        || !root.file_name()?.eq_ignore_ascii_case("VISE")
+        || !data.file_name()?.eq_ignore_ascii_case("CarbonVI") {
+        return None;
+    }
+    Some(root.join("scripts"))
+}
+
+pub fn scripts_dir() -> Option<PathBuf> {
+    static DIR: OnceLock<Option<PathBuf>> = OnceLock::new();
     DIR.get_or_init(|| {
-        let runner = std::env::current_exe()
-            .ok()
-            .and_then(|p| p.parent().map(PathBuf::from))
-            .filter(|dir| dir.join("vise.ini").is_file())
-            .or_else(|| module_path().and_then(|p| p.parent()?.parent().map(PathBuf::from)))
-            .unwrap_or_else(|| ".".into());
-        let ini = std::fs::read_to_string(runner.join("vise.ini")).unwrap_or_default();
-        let rel = ini
-            .lines()
-            .filter_map(|l| l.split_once('='))
-            .find(|(k, _)| k.trim() == "scripts_dir")
-            .map(|(_, v)| {
-                v.split(';')
-                    .next()
-                    .unwrap_or("")
-                    .trim()
-                    .trim_matches('"')
-                    .to_string()
-            })
-            .filter(|v| !v.is_empty())
-            .unwrap_or_else(|| "scripts".into());
-        runner.join(rel)
-    })
-    .clone()
+        let scripts = packaged_scripts(&module_path()?)?;
+        let data = scripts.parent()?.parent()?;
+        if !data.join("player.enabled").is_file() { return None; }
+        Some(scripts)
+    }).clone()
 }
 
 fn module_path() -> Option<PathBuf> {
     const FROM_ADDRESS: u32 = 0x4;
     const UNCHANGED_REFCOUNT: u32 = 0x2;
     let mut h = std::ptr::null_mut();
-    let mut buf = [0u16; 1024];
+    let mut buf = vec![0u16; 32768];
     unsafe {
         let anchor = module_path as *const u16;
         if GetModuleHandleExW(FROM_ADDRESS | UNCHANGED_REFCOUNT, anchor, &mut h) == 0 {
             return None;
         }
         let n = GetModuleFileNameW(h, buf.as_mut_ptr(), buf.len() as u32) as usize;
-        (n > 0).then(|| PathBuf::from(String::from_utf16_lossy(&buf[..n])))
+        use std::os::windows::ffi::OsStringExt;
+        (n > 0 && n < buf.len()).then(|| PathBuf::from(std::ffi::OsString::from_wide(&buf[..n])))
     }
+}
+
+#[test]
+fn phone_paths_are_relative_to_the_packaged_plugin_only() {
+    use std::path::Path;
+    assert_eq!(
+        packaged_scripts(Path::new(r"D:\Игры\mods\CarbonVI\VISE\plugins\carbon_vi.asi")),
+        Some(PathBuf::from(r"D:\Игры\mods\CarbonVI\VISE\scripts"))
+    );
+    assert!(packaged_scripts(Path::new(r"C:\VODKA\plugins\carbon_vi.asi")).is_none());
+    assert!(packaged_scripts(Path::new(r"CarbonVI\VISE\plugins\carbon_vi.asi")).is_none());
 }

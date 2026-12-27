@@ -31,12 +31,19 @@ pub fn controller() -> u64 {
     let f: extern "system" fn() -> u64 = unsafe { std::mem::transmute(addr) };
     f()
 }
-pub fn set_volume(value: u32) {
-    if let Some(addr) = export(b"carbon_vi_output_volume\0") {
-        let f: extern "system" fn(u32) -> u32 = unsafe { std::mem::transmute(addr) };
-        f(value);
-    }
+pub fn session_volume(player: crate::player::Player, level: Option<u32>) -> Option<u32> {
+    let addr = export(b"carbon_vi_session_volume\0")?;
+    let f: extern "system" fn(u32, u32) -> u32 = unsafe { std::mem::transmute(addr) };
+    let value = f(player as u32, level.unwrap_or(101));
+    (value <= 100).then_some(value)
 }
+
+pub fn radio_play(player: crate::player::Player) -> bool {
+    let Some(addr) = export(b"carbon_vi_radio_play\0") else { return false };
+    let f: extern "system" fn(u32) -> u32 = unsafe { std::mem::transmute(addr) };
+    f(player as u32) == 1
+}
+
 pub fn select_direct(active: bool) -> bool {
     let Some(addr) = export(b"carbon_vi_direct_output\0") else {
         return false;
@@ -44,6 +51,13 @@ pub fn select_direct(active: bool) -> bool {
     let f: extern "system" fn(u32) = unsafe { std::mem::transmute(addr) };
     f(u32::from(active));
     true
+}
+pub fn select_player(source: crate::player::Player) -> bool {
+    let Some(addr) = export(b"carbon_vi_select_player\0") else {
+        return false;
+    };
+    let f: extern "system" fn(u32) -> u32 = unsafe { std::mem::transmute(addr) };
+    f(source as u32) == 1
 }
 pub fn station_step(phase: u32) -> u32 {
     let Some(addr) = export(b"carbon_vi_station_step\0") else {
@@ -56,12 +70,29 @@ pub fn station_step(phase: u32) -> u32 {
 #[derive(Clone, Copy)]
 pub struct Status(u32);
 impl Status {
+    pub fn player(self) -> crate::player::Player {
+        if self.0 & (1 << 13) != 0 {
+            crate::player::Player::Yandex
+        } else {
+            crate::player::Player::Spotify
+        }
+    }
+    pub fn switching(self) -> bool {
+        self.0 & (1 << 14) != 0
+    }
+    pub fn duo(self) -> bool {
+        self.0 & (1 << 15) != 0
+    }
     pub fn enabled(self) -> bool {
         self.0 & 1 != 0
     }
     // The muted Spotify session can be ready before it emits any audio.
     pub fn can_play(self) -> bool {
         self.enabled() && (self.direct() || self.routed())
+    }
+    pub fn can_wake(self) -> bool {
+        self.enabled() && self.station_ready() && self.player_selected()
+            && !self.direct() && !self.switching() && !self.routed()
     }
     pub fn routed(self) -> bool {
         !self.direct() && self.station_ready() && self.0 & 8 != 0
@@ -105,7 +136,9 @@ mod tests {
     #[test]
     fn radio_playback_waits_for_the_audio_route() {
         let selected = Status(1 | 128 | 16 | 64 | (1 << 9));
-        assert!(selected.player_selected() && !selected.can_play());
+        assert!(selected.player_selected() && !selected.can_play() && selected.can_wake());
+        for bit in [8, 1 << 12, 1 << 14] { assert!(!Status(selected.0 | bit).can_wake()); }
+        for bit in [1, 16, 64, 128, 1 << 9] { assert!(!Status(selected.0 & !bit).can_wake()); }
         assert!(Status(selected.0 | 8).can_play());
         assert!(!Status(1 | 64 | 8).player_selected());
         assert!(!Status(1 | 128 | 16).can_play());

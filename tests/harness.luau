@@ -32,7 +32,7 @@ local handlers={}
 local preferences={}
 function reply(p) handlers["carbon:reply"](p) end
 function binding(id,value) handlers["carbon:binding"]({id=id,value=value}) end
-function shortcut(action) handlers["carbon:shortcut"]({action=action}) end
+function shortcut(action,key) handlers["carbon:shortcut"]({action=action,key=key}) end
 function cover_ready(id) handlers["carbon:art"]({id=id,ready=true}) end
 function raw_controller(n) handlers["carbon:controller"]({connected=true,buttons=n,analog=true,x=0,y=0}) end
 function raw_keys(down,edges) handlers["carbon:keys"]({active=down~=nil,held=down,pressed=edges}) end

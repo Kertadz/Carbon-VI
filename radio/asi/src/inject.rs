@@ -514,7 +514,9 @@ pub fn stats() -> String {
 
 // ---- Spotify's own output (runs on the link thread; COM initialized there) ----
 
-fn vol_file() -> std::path::PathBuf { crate::our_dir().join("CarbonVI_spotify_volume.txt") }
+fn vol_file() -> std::path::PathBuf {
+    crate::data_dir().join(format!("CarbonVI_{}_volume.txt", crate::carbon::player().name()))
+}
 
 pub(crate) fn spotify_pids() -> Vec<u32> {
     use windows_sys::Win32::Foundation::CloseHandle;
@@ -557,18 +559,74 @@ unsafe fn spotify_sessions() -> Vec<ISimpleAudioVolume> {
     out
 }
 
-/// Spotify's volume while it plays through the game. Owned by the link thread.
+fn percent(v: f32, muted: bool) -> u32 {
+    if muted { 0 } else { (v.clamp(0.0, 1.0) * 100.0).round() as u32 }
+}
+
+fn update_radio_gain(v: f32, muted: bool) {
+    if !cfg!(feature = "light") {
+        crate::carbon::carbon_vi_output_volume(percent(v, muted));
+    }
+}
+
+struct Mixer {
+    request: Option<(u32, Option<u32>)>,
+    sample: Option<(u32, u32)>,
+}
+static MIXER: std::sync::Mutex<Mixer> = std::sync::Mutex::new(Mixer { request: None, sample: None });
+#[cfg(any(test, not(feature = "light")))]
+impl Mixer {
+    fn schedule(&mut self, generation: u32, level: u32) -> u32 {
+        if level <= 100 {
+            self.request = Some((generation, Some(level)));
+            self.sample = None;
+        } else if self.request.is_none() {
+            self.request = Some((generation, None));
+        }
+        self.sample.filter(|(source,_)| *source == generation).map_or(101, |(_,v)| v)
+    }
+}
+
+#[cfg(not(feature = "light"))]
+#[no_mangle]
+pub extern "system" fn carbon_vi_session_volume(player: u32, level: u32) -> u32 {
+    let source = crate::carbon::generation();
+    if source & 1 != player { return 101; }
+    MIXER.lock().map_or(101, |mut slot| slot.schedule(source, level))
+}
+
+#[test]
+fn mixer_reads_do_not_overwrite_pending_changes_or_cross_sources() {
+    let mut slot = Mixer { request: None, sample: Some((2, 77)) };
+    assert_eq!(slot.schedule(3, 101), 101);
+    assert_eq!(slot.schedule(2, 101), 77);
+    slot.schedule(2, 35);
+    slot.schedule(2, 45);
+    assert_eq!(slot.schedule(2, 101), 101);
+    assert_eq!(slot.request, Some((2, Some(45))));
+    assert_eq!(percent(0.41, false), 41);
+    assert_eq!(percent(0.41, true), 0);
+}
+
+/// Selected player's own output. Owned by the link thread.
 pub struct SpotifyVolume {
     /// the volume (and Spotify's own mute) to put back, saved when we first lowered it; None = we have not lowered it
     saved: Option<(f32, bool)>,
     restore_due: Option<Instant>,
     last_check: Option<Instant>,
+    pub missing_session: bool,
 }
 
 impl SpotifyVolume {
+    pub fn release_player(&mut self) -> bool {
+        self.shutdown();
+        // If the player has exited, its own recovery file and guard retain the
+        // saved level. A later switch back will also retry the restoration.
+        self.saved.is_none() || spotify_pids().is_empty()
+    }
     /// Start of the link thread: a volume left low by a crash is put back.
     pub fn new() -> Self {
-        let mut s = SpotifyVolume { saved: None, restore_due: None, last_check: None };
+        let mut s = SpotifyVolume { saved: None, restore_due: None, last_check: None, missing_session: false };
         let lock = FileLock::take();
         // no lock: an older guard is restoring right now; the file stays its job
         if let (Some(_), Ok(t)) = (&lock, std::fs::read_to_string(vol_file())) {
@@ -610,17 +668,31 @@ impl SpotifyVolume {
 
     unsafe fn lower(&mut self, playing: bool) {
         let sess = spotify_sessions();
+        self.missing_session = sess.is_empty();
         if sess.is_empty() {
             FEED.store(false, Ordering::Release);
             return;
         }
         let mut changed = false;
         let mut ready = true;
+        // A user dragging the app's mixer slider while routed changes the
+        // restore level. Never treat another endpoint's initial level as a drag.
+        let was_routed = feeding() && sess.len() == 1 && self.saved.is_some();
         for v in &sess {
             let Ok(cur) = v.GetMasterVolume() else { ready = false; continue };
             // muted (in the volume mixer) silences the capture too: unmute while we play, mute again after
             let Ok(muted) = v.GetMute().map(|b| b.as_bool()) else { ready = false; continue };
-            if cur > V_LOW * 1.5 || muted {
+            if (cur - V_LOW).abs() > V_LOW * 0.1 || muted {
+                if was_routed {
+                    let level = if (cur - V_LOW).abs() <= V_LOW * 0.1 {
+                        self.saved.map_or(cur, |(v, _)| v)
+                    } else { cur };
+                    if let Some(_lock) = FileLock::take() {
+                        if std::fs::write(vol_file(), saved_line(level, muted)).is_ok() {
+                            self.saved = Some((level, muted));
+                        }
+                    }
+                }
                 if self.saved.is_none() {
                     // never lower without the recovery file: no lock now, try again at the next tick
                     let Some(_lock) = FileLock::take() else {
@@ -638,7 +710,7 @@ impl SpotifyVolume {
                     spawn_guard();
                 }
             }
-            if cur > V_LOW * 1.5 || muted {
+            if (cur - V_LOW).abs() > V_LOW * 0.1 || muted {
                 if v.SetMasterVolume(V_LOW, std::ptr::null()).is_err() { ready = false; continue; }
                 changed = true;
             }
@@ -656,8 +728,54 @@ impl SpotifyVolume {
         }
         // The temporary session attenuation is compensated above the game mixer.
         // Preserve the user's prior level separately so it can scale the radio mix.
+        if let Some((vol, muted)) = self.saved {
+            update_radio_gain(vol, muted);
+        }
         COMP.store((1.0 / V_LOW).to_bits(), Ordering::SeqCst);
         if !FEED.swap(ready, Ordering::SeqCst) && ready { log("inject: feeding on"); }
+    }
+
+    pub fn acquire_session(&mut self) -> bool {
+        unsafe { self.lower(true); }
+        feeding()
+    }
+
+    pub fn mixer_tick(&mut self) {
+        let request = MIXER.lock().ok().and_then(|mut slot| slot.request.take());
+        let Some((generation, change)) = request else { return };
+        if generation != crate::carbon::generation() { return; }
+        let value = self.session_level(change);
+        if let Ok(mut mixer) = MIXER.lock() {
+            mixer.sample = value.map(|v| (generation, v));
+        }
+    }
+
+    fn session_level(&mut self, change: Option<u32>) -> Option<u32> {
+        // Never expose the -80 dB routing level as the user's volume.
+        if let Some((old, muted)) = self.saved {
+            if let Some(level) = change {
+                let v = level as f32 / 100.0;
+                let _guard = FileLock::take()?;
+                std::fs::write(vol_file(), saved_line(v, false)).ok()?;
+                self.saved = Some((v, false));
+                update_radio_gain(v, false);
+                return Some(level);
+            }
+            return Some(percent(old, muted));
+        }
+        let sessions = unsafe { spotify_sessions() };
+        let first = sessions.first()?;
+        unsafe {
+            if let Some(level) = change {
+                for session in &sessions {
+                    session.SetMasterVolume(level as f32 / 100.0, std::ptr::null()).ok()?;
+                    if level > 0 && session.GetMute().ok()?.as_bool() {
+                        session.SetMute(false, std::ptr::null()).ok()?;
+                    }
+                }
+            }
+            Some(percent(first.GetMasterVolume().ok()?, first.GetMute().ok()?.as_bool()))
+        }
     }
 
     fn restore_now(&mut self) {
@@ -844,22 +962,24 @@ unsafe fn put_back(sess: &[ISimpleAudioVolume], v: f32, muted: bool) -> bool {
 // there (we never put it back), restores it. One guard per game process (named mutex).
 
 static WRITE_WARNED: AtomicBool = AtomicBool::new(false);
-static GUARD_SPAWNED: AtomicBool = AtomicBool::new(false);
+static GUARD_SPAWNED: [AtomicBool; 2] = [AtomicBool::new(false), AtomicBool::new(false)];
 
 fn spawn_guard() {
-    if GUARD_SPAWNED.swap(true, Ordering::SeqCst) { return; }
+    let source = crate::carbon::player();
+    let guard = &GUARD_SPAWNED[source as usize];
+    if guard.swap(true, Ordering::SeqCst) { return; }
     use std::os::windows::process::CommandExt;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     const CREATE_BREAKAWAY_FROM_JOB: u32 = 0x0100_0000;
     let dll = crate::our_path();
     let rundll = std::path::PathBuf::from(std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into())).join("System32").join("rundll32.exe");
-    let args = format!("\"{}\",vi_guard {}", dll.display(), std::process::id());
+    let args = format!("\"{}\",vi_guard {} {}", dll.display(), std::process::id(), source.name());
     let spawn = |flags: u32| std::process::Command::new(&rundll).raw_arg(&args).creation_flags(flags)
         .stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn();
     // out of the game's job object if it has one (a kill-on-close job would end the guard with the game)
     match spawn(CREATE_NO_WINDOW | CREATE_BREAKAWAY_FROM_JOB).or_else(|_| spawn(CREATE_NO_WINDOW)) {
         Ok(c) => log(&format!("inject: exit guard started (pid {})", c.id())),
-        Err(e) => { log(&format!("inject: exit guard could not start: {e}")); GUARD_SPAWNED.store(false, Ordering::SeqCst); }
+        Err(e) => { log(&format!("inject: exit guard could not start: {e}")); guard.store(false, Ordering::SeqCst); }
     }
 }
 
@@ -868,10 +988,13 @@ fn spawn_guard() {
 pub unsafe extern "system" fn vi_guard(_hwnd: usize, _hinst: usize, cmd: *const u8, _show: i32) {
     use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, ERROR_ALREADY_EXISTS, ERROR_INVALID_PARAMETER};
     use windows_sys::Win32::System::Threading::{CreateMutexW, OpenProcess, WaitForSingleObject, INFINITE, PROCESS_SYNCHRONIZE};
-    if cmd.is_null() { return; }
+    if cmd.is_null() || !crate::init_data() { return; }
     let line = std::ffi::CStr::from_ptr(cmd as *const std::ffi::c_char).to_string_lossy().into_owned();
-    let Ok(pid) = line.trim().parse::<u32>() else { return };
-    let name: Vec<u16> = format!("Local\\vi_radio_guard_{pid}").encode_utf16().chain(Some(0)).collect();
+    let mut args = line.split_whitespace();
+    let Some(pid) = args.next().and_then(|v| v.parse::<u32>().ok()) else { return };
+    let Some(source) = crate::player::Player::parse(args.next().unwrap_or("spotify")) else { return };
+    crate::carbon::activate(source);
+    let name: Vec<u16> = format!("Local\\vi_radio_guard_{pid}_{}",source.name()).encode_utf16().chain(Some(0)).collect();
     let m = CreateMutexW(std::ptr::null(), 0, name.as_ptr());
     if m.is_null() || GetLastError() == ERROR_ALREADY_EXISTS { return; }
     let h = OpenProcess(PROCESS_SYNCHRONIZE, 0, pid);

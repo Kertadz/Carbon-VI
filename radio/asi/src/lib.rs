@@ -32,6 +32,8 @@ pub mod diag;
 pub mod files;
 pub mod art;
 pub mod carbon;
+#[path = "../../../src/player.rs"]
+pub mod player;
 #[cfg(not(feature = "light"))]
 mod deploy;
 pub mod pad;
@@ -62,55 +64,74 @@ static mut OUR_MODULE: HMODULE = std::ptr::null_mut();
 static ACTIVE: AtomicBool = AtomicBool::new(false);
 static mut INSTANCE: HANDLE = std::ptr::null_mut();
 
-/// Log file next to the DLL (append).
+static MOD_DATA: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+
+fn init_data() -> bool {
+    use std::os::windows::fs::MetadataExt;
+    let dll = our_path();
+    if !dll.is_absolute() { return false; }
+    let Some(mods) = dll.parent() else { return false };
+    let data = if cfg!(feature = "light") { mods.to_path_buf() } else { mods.join("CarbonVI") };
+    let Ok(meta) = std::fs::symlink_metadata(&data) else { return false };
+    if !meta.is_dir() || meta.file_attributes() & 0x400 != 0 { return false; }
+    if !cfg!(feature = "light") && !data.join("player.enabled").is_file() { return false; }
+    for name in [
+        "CarbonVI.log", "CarbonVI-Light.log", "player.txt", "CarbonVI_spotify_volume.txt",
+        "CarbonVI_yandex_volume.txt", "vi_radio_loudness.txt", "vi_radio_loudness.txt.tmp",
+    ] {
+        if let Ok(m) = std::fs::symlink_metadata(data.join(name)) {
+            if !m.is_file() || m.file_attributes() & 0x400 != 0 { return false; }
+        }
+    }
+    MOD_DATA.get_or_init(|| data);
+    true
+}
+
+pub fn data_dir() -> std::path::PathBuf {
+    MOD_DATA.get().expect("mod directory checked before worker startup").clone()
+}
+
 pub fn log(msg: &str) {
-    let path = our_dir().join(if cfg!(feature = "light") { "CarbonVI-Light.log" } else { "CarbonVI.log" });
+    let Some(dir) = MOD_DATA.get() else { return };
+    let path = dir.join(if cfg!(feature = "light") { "CarbonVI-Light.log" } else { "CarbonVI.log" });
     if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
         let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
         let _ = writeln!(f, "{:>6} {}", t % 100000, msg);
     }
 }
 
-pub fn our_dir() -> std::path::PathBuf {
-    let p = our_path();
-    p.parent().map(|d| d.to_path_buf()).unwrap_or_else(|| std::path::PathBuf::from("."))
+pub fn is_player_session(id: &str) -> bool {
+    let player = carbon::player();
+    player.session(id) || known_session(player).as_deref() == Some(id)
 }
 
-/// Whether a media session's app id is Spotify's: a name holding "spotify", or the id the phone app's bridge
-/// matched to Spotify's window title (scripts\spotify_phone\smtc_session.txt, beside plugins\). Local addition
-/// (2026-12-15): Spotify can register as "Chromium.<id>", and was then taken as not running.
-pub fn is_spotify_session(id: &str) -> bool {
-    if id.to_lowercase().contains("spotify") {
-        return true;
-    }
-    known_spotify_id().map_or(false, |k| k == id)
-}
-
-/// The id kept by the phone bridge, read again every 10 s at most.
-fn known_spotify_id() -> Option<String> {
+/// The id kept by the phone bridge, read again every 2 s at most.
+fn known_session(player: player::Player) -> Option<String> {
     use std::sync::Mutex;
     use std::time::{Duration, Instant};
-    static CACHE: Mutex<Option<(Instant, Option<String>)>> = Mutex::new(None);
+    static CACHE: Mutex<Option<(player::Player, Instant, Option<String>)>> = Mutex::new(None);
     let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some((at, id)) = cache.as_ref() {
-        if at.elapsed() < Duration::from_secs(10) {
+    if let Some((source, at, id)) = cache.as_ref() {
+        if *source == player && at.elapsed() < Duration::from_secs(2) {
             return id.clone();
         }
     }
-    let path = our_dir().parent().map(|d| d.join("scripts").join("carbon_vi").join("smtc_session.txt"));
-    let id = path
-        .and_then(|p| std::fs::read_to_string(p).ok())
+    let path = data_dir().join("VISE/scripts/carbon_vi").join(player.cache());
+    let id = std::fs::read_to_string(path).ok()
         .map(|t| t.trim().to_string())
         .filter(|t| !t.is_empty() && t.len() <= 200 && t.chars().all(|c| c.is_ascii_graphic()));
-    *cache = Some((Instant::now(), id.clone()));
+    *cache = Some((player, Instant::now(), id.clone()));
     id
 }
 
 /// Full path of this DLL.
 pub fn our_path() -> std::path::PathBuf {
-    let mut buf = [0u16; 1024];
+    if unsafe { OUR_MODULE.is_null() } { return std::path::PathBuf::new(); }
+    let mut buf = vec![0u16; 32768];
     let n = unsafe { GetModuleFileNameW(OUR_MODULE, buf.as_mut_ptr(), buf.len() as u32) } as usize;
-    std::path::PathBuf::from(String::from_utf16_lossy(&buf[..n]))
+    if n == 0 || n >= buf.len() { return std::path::PathBuf::new(); }
+    use std::os::windows::ffi::OsStringExt;
+    std::ffi::OsString::from_wide(&buf[..n]).into()
 }
 
 /// The process we are loaded into is rundll32 (the exit guard of inject.rs or the updater's box helper, which only need
@@ -287,13 +308,11 @@ unsafe extern "system" fn main_thread(_: *mut core::ffi::c_void) -> u32 {
 
 fn start_up() -> u32 { unsafe {
     let edition = if cfg!(feature = "light") { "Carbon VI Light" } else { "Carbon VI" };
-    log(&format!("{edition} {} loaded from {}", env!("CARGO_PKG_VERSION"), our_dir().display()));
-    #[cfg(not(feature = "light"))]
-    if !carbon::configured() {
-        log("Carbon VI: missing provider flags in CarbonVI beside the ASI");
+    if !init_data() {
         RUNNING.store(false, Ordering::SeqCst);
         return 1;
     }
+    log(&format!("{edition} {} storage: {}", env!("CARGO_PKG_VERSION"), data_dir().display()));
     // one active copy per game process
     let name: Vec<u16> = format!("Local\\vi_radio_{}", std::process::id()).encode_utf16().chain(Some(0)).collect();
     let h = CreateMutexW(std::ptr::null(), 0, name.as_ptr());
@@ -305,8 +324,10 @@ fn start_up() -> u32 { unsafe {
     }
     INSTANCE = h; ACTIVE.store(true, Ordering::SeqCst);
     #[cfg(not(feature = "light"))]
-    if let Err(e) = deploy::prepare() { log(&format!("Carbon VI phone: {e}")); }
-    // Let the phone load its resources only after setup has finished.
+    match deploy::prepare() {
+        Ok(()) => log("Carbon VI: portable Phone Glass started"),
+        Err(e) => log(&format!("Carbon VI phone: {e}")),
+    }
     carbon::enable();
     // the game image, by its code. A process with none (a launcher that also loads .asi files) never gets past this and
     // is not counted as a start by the updater. A runtime's image module with other code for a minute: another build.

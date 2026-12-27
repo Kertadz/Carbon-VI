@@ -338,7 +338,7 @@ pub unsafe extern "system" fn vi_icon_install(_: *const u64) -> u32 {
     let image = match crate::find_image() { Some((b, _)) => b, None => return 1 };
     let r = radio_object(image); if r == 0 { return 2; }
     if ICON_BUF.load(Ordering::SeqCst) != 0 { log("icon: already installed or waiting for the wheel"); return 0; }
-    let path = crate::our_dir().join("icon_rgba.bin");
+    let path = crate::data_dir().join("icon_rgba.bin");
     let data = match load_pixels(&path) { Ok(data) => data, Err(e) => { log(&format!("icon: {e}")); return 3; } };
     use sha2::{Digest, Sha256};
     log(&format!("icon: {} pixels SHA-256 {:x}", if path.is_file() { "override/fallback" } else { "built-in" }, Sha256::digest(&data)));

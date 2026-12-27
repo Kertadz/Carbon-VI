@@ -46,7 +46,7 @@ impl Client {
                     .ok()?;
             }
             let both = self.automation.CreateAndCondition(&group, &filter).ok()?;
-            crate::smtc::spotify_windows().into_iter().find_map(|hwnd| {
+            crate::smtc::player_windows(crate::player::Player::Spotify).into_iter().find_map(|hwnd| {
                 self.automation
                     .ElementFromHandle(hwnd)
                     .ok()?
@@ -54,6 +54,33 @@ impl Client {
                     .ok()
             })
         }
+    }
+
+    // Only named volume sliders in windows belonging to the selected player.
+    // Avoid seek bars and the system-wide output control.
+    pub(crate) fn volume_slider(&self, player: crate::player::Player) -> Option<IUIAutomationRangeValuePattern> {
+        unsafe {
+            let filter = self.automation.CreatePropertyCondition(
+                UIA_ControlTypePropertyId, &VARIANT::from(UIA_SliderControlTypeId.0)
+            ).ok()?;
+            for hwnd in crate::smtc::player_windows(player) {
+                let Ok(window) = self.automation.ElementFromHandle(hwnd) else { continue };
+                let Ok(sliders) = window.FindAll(TreeScope_Descendants, &filter) else { continue };
+                for i in 0..sliders.Length().unwrap_or(0).min(32) {
+                    let Ok(slider) = sliders.GetElement(i) else { continue };
+                    let name = slider.CurrentName().map(|n| n.to_string()).unwrap_or_default();
+                    let id = slider.CurrentAutomationId().map(|v| v.to_string()).unwrap_or_default();
+                    if !is_volume(&name, &id) { continue; }
+                    let Ok(range) = slider.GetCurrentPatternAs::<IUIAutomationRangeValuePattern>(
+                        UIA_RangeValuePatternId
+                    ) else { continue };
+                    if range.CurrentIsReadOnly().is_ok_and(|v| !v.as_bool()) {
+                        return Some(range);
+                    }
+                }
+            }
+        }
+        None
     }
 
     fn mode_element(&self, mode: Mode) -> Option<IUIAutomationElement> {
@@ -127,6 +154,23 @@ impl Client {
                 .is_ok_and(|toggle| toggle.Toggle().is_ok())
         }
     }
+}
+
+fn is_volume(name: &str, id: &str) -> bool {
+    [name, id].iter().any(|label| {
+        let lower = label.to_lowercase();
+        (lower.contains("volume") || lower.contains("громк"))
+            && !lower.contains("system") && !lower.contains("систем")
+    })
+}
+
+#[test]
+fn distinguishes_volume_from_other_sliders() {
+    assert!(is_volume("Громкость", ""));
+    assert!(is_volume("", "volume-bar"));
+    assert!(!is_volume("Position", "seekbar"));
+    assert!(!is_volume("System volume", ""));
+    assert!(!is_volume("", ""));
 }
 
 #[cfg(test)]

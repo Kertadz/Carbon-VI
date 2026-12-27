@@ -1,7 +1,7 @@
 // Make a font for the Latin-1 glyph range exposed by VISE Phone Glass.
 // Source: Golos Text, SIL OFL 1.1. See licenses/GolosText-OFL.txt.
 import { readFileSync, writeFileSync } from 'node:fs';
-const [source, target] = process.argv.slice(2);
+const [source, target, mode] = process.argv.slice(2);
 if (!target) throw new Error('Provide input and output TTF paths');
 const font = readFileSync(source);
 const names = new Map([
@@ -41,9 +41,12 @@ function glyph(cp) {
 const glyphs = new Map();
 for (let c = 0x20; c <= 0x7e; c++) glyphs.set(c, glyph(c));
 for (const [i, c] of [...'АБВГДЕЁЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯабвгдеёжзийклмнопрстуфхцчшщъыьэюя'].entries()) {
-    const id = glyph(c.codePointAt(0));
+    const oldSlot = 0xa1 + i;
+    // U+00AD is a soft hyphen and can be hidden by text renderers.
+    const slot = oldSlot === 0xad ? 0xe3 : oldSlot;
+    const id = mode === '--from-phone' ? glyph(slot) || glyph(oldSlot) : glyph(c.codePointAt(0));
     if (!id) throw new Error('Missing source glyph: ' + c);
-    glyphs.set(0xa1 + i, id);
+    glyphs.set(slot, id);
 }
 glyphs.set(0xffff, 0);
 const n = glyphs.size;
@@ -55,7 +58,7 @@ newMap.writeUInt16BE(1, 6); // Unicode BMP
 newMap.writeUInt32BE(12, 8);
 const sub = newMap.subarray(12);
 [4, sub.length, 0, n * 2, power * 2, Math.log2(power), n * 2 - power * 2].forEach((value,i) => sub.writeUInt16BE(value,i*2));
-[...glyphs].forEach(([cp,id],i) => {
+[...glyphs].sort(([a],[b]) => a-b).forEach(([cp,id],i) => {
     const slot = i * 2;
     sub.writeUInt16BE(cp, 14 + slot);
     sub.writeUInt16BE(cp, 16 + n * 2 + slot);

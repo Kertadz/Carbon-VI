@@ -1,4 +1,189 @@
 use mlua::Lua;
+
+#[test]
+fn duo_switches_player_and_ignores_old_windows_snapshots() {
+    let lua = Lua::new();
+    lua.load(include_str!("harness.luau")).exec().unwrap();
+    lua.load(include_str!("../scripts/carbon_vi.luau")).exec().unwrap();
+    lua.load(r#"
+        tick(.1)
+        local both={"spotify","yandex"}
+        reply({services=both,selected="spotify"})
+        tick(1.6)
+        tile.on_open()
+        tick(.3)
+        reply({service="spotify",state=true,desktop=true,title="Before",cover="before.jpg"})
+        press("UP") press("UP") press("RIGHT") press("ENTER")
+        tick(.3)
+        shot("settings")
+        assert(shots.settings:find("Music service",1,true))
+        press("ENTER") press("DOWN") press("ENTER")
+        assert(last.cmd=="select_player" and last.value=="yandex")
+        reply({services=both,selected="yandex",direct=false})
+        reply({service="spotify",state=true,title="Late",cover="before.jpg"})
+        tick(.3)
+        assert(last.service=="yandex" and last.cmd=="state")
+        shot("clean")
+        assert(not shots.clean:find("before.jpg",1,true))
+        assert(not shots.clean:find("Late",1,true))
+        reply({service="yandex",state=true,desktop=true,title="After",cover="after.jpg"})
+        shot("active")
+        assert(shots.active:find("after.jpg",1,true))
+        assert(shots.active:find("Yandex Music",1,true))
+        press("ENTER")
+        assert(last.cmd=="toggle" and last.service=="yandex")
+        press("UP") press("UP") press("ENTER")
+        assert(last.cmd=="select_player" and last.value=="spotify")
+        reply({services=both,selected="yandex",selectionFailed=true})
+        tick(.3)
+        shot("failed")
+        assert(shots.failed:find("Could not switch",1,true))
+        assert(last.service=="yandex")
+        unload()
+    "#).exec().unwrap();
+}
+
+#[test]
+fn single_yandex_edition_uses_yandex_for_shortcuts_and_has_no_switcher() {
+    let lua = Lua::new();
+    lua.load(include_str!("harness.luau")).exec().unwrap();
+    lua.load("vise.storage.set('shortcutKey6','75')").exec().unwrap();
+    lua.load(include_str!("../scripts/carbon_vi.luau")).exec().unwrap();
+    lua.load(r#"
+        tick(.1)
+        reply({services={"yandex"},selected="yandex"})
+        tick(1.6)
+        shortcut(6)
+        assert(last.cmd=="next" and last.service=="yandex")
+        reply({service="yandex",seq=last.seq,ok=false})
+        tile.on_open()
+        tick(.3)
+        reply({service="yandex",state=true,desktop=true,title="Лето"})
+        shot("cyrillic")
+        assert(shots.cyrillic:find(string.char(0xc3,0xa3),1,true))
+        assert(not shots.cyrillic:find(string.char(0xc2,0xad),1,true))
+        press("UP") press("UP") press("ENTER")
+        tick(.3)
+        shot("single")
+        assert(not shots.single:find("Music service",1,true))
+        assert(shots.single:find("System language",1,true))
+        unload()
+    "#).exec().unwrap();
+}
+
+fn run_player_test(scenario: &str) {
+    let lua = Lua::new();
+    lua.load(include_str!("harness.luau")).exec().unwrap();
+    lua.load(include_str!("../scripts/carbon_vi.luau"))
+        .exec()
+        .unwrap();
+    lua.load(
+        r#"
+        tick(.1)
+        reply({services={"spotify"},selected="spotify"})
+        tick(1.6)
+        tile.on_open()
+        tick(.3)
+        function track(progress, title)
+            reply({state=true,service="spotify",desktop=true,can_play=true,routed=true,
+                title=title or "Original",artist="Band",cover="old.jpg",playing=false,
+                timing=progress~=nil,duration=if progress then 180000 else 0,progress=progress or 0})
+        end
+        track(60000)
+        "#,
+    )
+    .exec()
+    .unwrap();
+    lua.load(scenario).exec().unwrap();
+    lua.load("unload()").exec().unwrap();
+}
+
+#[test]
+fn skip_waits_for_a_real_timeline_or_a_new_track() {
+    run_player_test(
+        r#"
+        press("RIGHT") press("ENTER")
+        track(nil)
+        shot("missing")
+        assert(shots.missing:find("Changing",1,true))
+        assert(not shots.missing:find("old.jpg",1,true))
+        track(0)
+        shot("restarted")
+        assert(shots.restarted:find("Original",1,true))
+        press("ENTER")
+        track(nil,"Second")
+        shot("next")
+        assert(shots.next:find("Second",1,true))
+        "#,
+    );
+}
+
+#[test]
+fn missing_metadata_does_not_resume_paused_track() {
+    run_player_test(
+        r#"
+        reply({state=true,service="spotify",title="",routed=true,playing=false})
+        tick(1.1)
+        shot("paused")
+        assert(shots.paused:find("lucide-play.png",1,true))
+        assert(shots.paused:find("1:00",1,true))
+        tick(1)
+        reply({state=true,service="spotify",title="",routed=false})
+        shot("expired")
+        assert(not shots.expired:find("Original",1,true))
+        "#,
+    );
+}
+
+#[test]
+fn repeated_seeks_accumulate_until_spotify_catches_up() {
+    run_player_test(
+        r#"
+        press("UP")
+        press("RIGHT") assert(last.cmd=="seek" and last.value==70000)
+        local first=last.seq
+        press("RIGHT") assert(last.value==80000)
+        reply({service="spotify",seq=first,ok=false})
+        track(70000)
+        press("RIGHT") assert(last.value==90000)
+        reply({service="spotify",seq=last.seq,ok=false})
+        press("LEFT") assert(last.value==60000)
+        track(177000,"Another")
+        press("RIGHT") assert(last.value==180000)
+        tick(2)
+        press("LEFT") assert(last.value==167000)
+        "#,
+    );
+}
+
+#[test]
+fn capture_cancels_on_native_escape_and_controller_back() {
+    run_player_test(
+        r#"
+        press("UP") press("UP") press("ENTER")
+        for i=1,3 do press("DOWN") end
+        press("ENTER") press("ENTER") press("ENTER")
+        local id=last.id
+        raw_keys(32,32) tick(.016)
+        assert(last.cmd=="capture_binding" and last.device==0 and last.id==id)
+        raw_keys(nil,nil)
+        binding(id,71)
+        assert(not vise.storage.get("shortcutKey2"))
+        press("ENTER")
+        assert(last.cmd=="capture_binding" and last.device==1)
+        press(nil,"B")
+        assert(last.cmd=="capture_binding" and last.device==0)
+        press("ENTER")
+        tick(12.1)
+        shot("timeout")
+        assert(shots.timeout:find("Try again",1,true))
+        press("DOWN") press("ENTER")
+        shot("manual")
+        assert(not shots.manual:find("Try again",1,true))
+        "#,
+    );
+}
+
 #[test]
 fn renders_only_on_the_phone_texture() {
     let lua = Lua::new();
@@ -79,9 +264,10 @@ fn keeps_the_active_phone_surface_until_its_views_go_stale() {
         assert(selected==1 and switches==2)
         shot("linear_palette")
         local red,green,blue=shots.linear_palette:match("^r\t0\t0\t512\t1024\t([^\t]+)\t([^\t]+)\t([^\t]+)")
-        assert(math.floor(tonumber(red)*255+.5)==2)
-        assert(math.floor(tonumber(green)*255+.5)==4)
-        assert(math.floor(tonumber(blue)*255+.5)==8)
+        -- The new #0C0F16 background is submitted in linear RGB.
+        assert(math.abs(tonumber(red)-.003677)<.00001)
+        assert(math.abs(tonumber(green)-.004777)<.00001)
+        assert(math.abs(tonumber(blue)-.008023)<.00001)
         unload()
         "#,
     )
@@ -338,6 +524,87 @@ fn keyboard_and_pad_reach_player_controls() {
 }
 
 #[test]
+fn closed_phone_shortcuts_recover_and_deduplicate_both_input_sources() {
+    let lua = Lua::new();
+    lua.load(include_str!("harness.luau")).exec().unwrap();
+    lua.load(
+        r#"
+        vise.storage.set("shortcutKey4","71")
+        vise.storage.set("shortcutKey6","75")
+        vise.storage.set("shortcutKey8","74")
+        "#,
+    )
+    .exec()
+    .unwrap();
+    lua.load(include_str!("../scripts/carbon_vi.luau"))
+        .exec()
+        .unwrap();
+    lua.load(
+        r#"
+        tick(.1)
+        reply({services={"spotify"},selected="spotify"})
+        tick(1.6)
+        tile.on_open()
+        tick(.3)
+        local before=#history
+        press(71) shortcut(4,71)
+        assert(#history==before)
+        vise.gameui.phone.is_open=function() return false end
+        tick(.016)
+        assert(input_lease==false and last.cmd=="bindings" and last.keys[4]==71)
+        before=#history
+        press(71)
+        assert(last.cmd=="toggle")
+        shortcut(4,71)
+        assert(#history==before+1)
+        shortcut(6,75)
+        press(75)
+        assert(last.cmd=="next" and #history==before+2)
+        shortcut(8,71)
+        assert(#history==before+2, "discard delayed events from an old binding")
+        press(74) shortcut(8,74)
+        assert(#history==before+3 and last.cmd=="direct_output" and last.value)
+        reply({service="spotify",seq=last.seq,outputDirect=true})
+        press(74)
+        assert(last.cmd=="direct_output" and last.value==false)
+        reply({services={"spotify"},selected="spotify"})
+        assert(last.cmd=="bindings" and last.keys[6]==75)
+        unload()
+        "#,
+    )
+    .exec()
+    .unwrap();
+}
+
+#[test]
+fn successful_tune_ignores_a_late_direct_confirmation() {
+    let lua = Lua::new();
+    lua.load(include_str!("harness.luau")).exec().unwrap();
+    lua.load("vise.storage.set('shortcutKey3','84'); vise.storage.set('shortcutKey8','74')")
+        .exec()
+        .unwrap();
+    lua.load(include_str!("../scripts/carbon_vi.luau"))
+        .exec()
+        .unwrap();
+    lua.load(
+        r#"
+        tick(.1)
+        reply({services={"spotify"},selected="spotify"})
+        shortcut(8)
+        local old=last.seq
+        shortcut(3)
+        reply({service="spotify",seq=last.seq,tuneFinished=true,outputDirect=false})
+        reply({service="spotify",seq=old,outputDirect=true})
+        shortcut(8)
+        assert(last.cmd=="direct_output" and last.value==true)
+        unload()
+        "#,
+    )
+    .exec()
+    .unwrap();
+}
+
+#[test]
 fn gameplay_shortcuts_preserve_phone_and_radio_bindings() {
     let lua = Lua::new();
     lua.load(include_str!("harness.luau")).exec().unwrap();
@@ -516,4 +783,120 @@ fn controller_back_keeps_phone_open_and_animations_can_be_disabled() {
     .set_name("controller_back_and_animations.luau")
     .exec()
     .unwrap();
+}
+
+#[test]
+fn duo_radio_button_retries_tuning_and_keeps_direct_off() {
+    run_player_test(r#"
+        reply({state=true, service="spotify", ready=true, routed=false, playing=false})
+        press("DOWN") press("DOWN") press("LEFT") press("ENTER")
+        assert(last.cmd=="tune_radio")
+        local seq=last.seq
+        press("ENTER")
+        assert(last.seq==seq)
+        reply({service="spotify",seq=seq,tuneFinished=true,ok=false})
+        press("ENTER")
+        assert(last.cmd=="tune_radio" and last.seq>seq)
+        local retry=last.seq
+        reply({service="spotify",seq=retry,tuneRadio=true})
+        tick(.02)
+        assert(last.cmd=="station_step" and last.phase==1)
+        reply({service="spotify",seq=retry,tuneFinished=true,outputDirect=false})
+        reply({service="spotify",state=true,routed=true,title="Band",playing=true})
+        shot("radio")
+        assert(shots.radio:find("On air",1,true))
+        for _,cmd in ipairs(history) do assert(cmd.cmd~="direct_output") end
+    "#);
+}
+
+#[test]
+fn syncs_only_current_services_volume_in_radio_and_direct() {
+    run_player_test(r#"
+        for _,cmd in ipairs(history) do
+            assert(cmd.cmd~="volume", "opening must not change the app volume")
+        end
+        reply({volumeSample=true,service="spotify",seq=last.seq,clientVolume=37,nativeVolume=true})
+        shot("synced")
+        assert(shots.synced:find("37%",1,true))
+        press("DOWN") press("RIGHT")
+        assert(last.cmd=="volume" and last.value==42)
+        local changed=last.seq
+        reply({volumeSample=true,service="spotify",seq=changed-1,clientVolume=37})
+        shot("still_42")
+        assert(shots.still_42:find("42%",1,true))
+        reply({volumeSample=true,service="spotify",seq=changed,clientVolume=42,nativeVolume=true})
+        press("DOWN") press("RIGHT") press("ENTER")
+        local output=if last.cmd=="state" then history[#history-1] else last
+        assert(output.cmd=="direct_output" and output.value)
+        reply({service="spotify",seq=output.seq,outputDirect=true})
+        press("UP") press("LEFT")
+        assert(last.cmd=="volume" and last.value==37)
+        reply({volumeSample=true,service="spotify",seq=last.seq,clientVolume=23,nativeVolume=false})
+        shot("direct")
+        assert(shots.direct:find("23%",1,true) and shots.direct:find("App mixer",1,true))
+        press("ENTER")
+        assert(last.cmd=="volume" and last.value==0)
+        press("ENTER")
+        assert(last.cmd=="volume" and last.value==23)
+        reply({services={"spotify","yandex"},selected="yandex",direct=true})
+        assert(last.cmd=="volume_read")
+        reply({volumeSample=true,service="yandex",seq=last.seq,clientVolume=61,nativeVolume=true})
+        reply({volumeSample=true,service="spotify",seq=last.seq+3,clientVolume=77})
+        shot("other")
+        assert(shots.other:find("61%",1,true))
+    "#);
+}
+
+#[test]
+fn paused_player_can_start_without_selecting_direct() {
+    run_player_test(r#"
+        reply({state=true, service="spotify", cold=true, tuned=true, playing=false,
+            desktop=true, can_play=false, title="Original"})
+        shot("cold")
+        assert(shots.cold:find("Press Play",1,true))
+        press("ENTER")
+        assert(last.cmd=="toggle" and last.play)
+        reply({service="spotify",startingRadio=true,seq=last.seq})
+        tick(.3)
+        reply({state=true,service="spotify",tuned=true,routed=true,playing=true,title="Original"})
+        tick(3)
+        shot("onair")
+        assert(shots.onair:find("On air",1,true))
+        assert(not shots.onair:find("Start the track",1,true))
+        for _,cmd in ipairs(history) do assert(cmd.cmd~="direct_output") end
+    "#);
+}
+
+#[test]
+fn play_button_sends_desired_state_and_mute_is_visible() {
+    run_player_test(r#"
+        press("ENTER")
+        assert(last.cmd=="toggle" and last.play==true)
+        reply({state=true, service="spotify", routed=true, playing=true, title="Original"})
+        press("ENTER")
+        assert(last.cmd=="toggle" and last.play==false)
+        press("DOWN") press("ENTER")
+        shot("muted_status")
+        assert(shots.muted_status:find("Muted",1,true))
+    "#);
+}
+
+#[test]
+fn cover_refresh_without_a_title_change_and_timeout_on_missing_response() {
+    run_player_test(r#"
+        reply({service="spotify",state=true,title="Original",artist="Band",cover="fresh.png"})
+        shot("fresh")
+        assert(shots.fresh:find("fresh.png",1,true))
+        assert(not shots.fresh:find("old.jpg",1,true))
+        reply({service="spotify",state=true,title="Second",artist="Band",cover=""})
+        shot("fallback")
+        assert(shots.fallback:find("glass-disc-spotify.png",1,true))
+        assert(not shots.fallback:find("fresh.png",1,true))
+        press("DOWN") press("DOWN") press("LEFT") press("ENTER")
+        assert(last.cmd=="tune_radio")
+        local seq=last.seq
+        tick(5.2)
+        press("ENTER")
+        assert(last.seq>seq and last.cmd=="tune_radio")
+    "#);
 }

@@ -1,10 +1,9 @@
 // Adapted from LimPack, MIT. See licenses/LimPack.txt
-//! Spotify desktop through Windows' media controls (SMTC): local, instant, no
-//! network and no Spotify account link needed. Covers play/pause/skip, the
-//! current song, its progress and its cover.
+//! Local Windows media controls (SMTC) for the selected desktop player.
 
+use crate::player::Player;
 use std::path::PathBuf;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use windows::Media::Control::{
     GlobalSystemMediaTransportControlsSession as Session,
     GlobalSystemMediaTransportControlsSessionManager as Manager,
@@ -33,15 +32,51 @@ pub struct Now {
 
 #[derive(Default)]
 pub struct Smtc {
+    pub(crate) player: Player,
     mgr: Option<Manager>,
     song_key: String,
-    cover: String,
+    art: Artwork,
     timeline: Timeline,
-    /// The app id of Spotify's session once found by its window title (Spotify can
-    /// register as "Chromium.<id>" instead of a name holding "spotify"). Kept on
-    /// disk: paused, Spotify's window no longer shows the song to match it again.
-    spotify_id: Option<String>,
+    /// Some desktop builds register an opaque Chromium session.
+    session_id: Option<String>,
     id_loaded: bool,
+}
+
+// Windows may publish a new title several polls before its thumbnail.
+#[derive(Default)]
+struct Artwork {
+    file: String,
+    previous: Option<u64>,
+    current: Option<u64>,
+    started: Option<Instant>,
+    next: Option<Instant>,
+}
+impl Artwork {
+    fn due(&mut self, changed: bool, now: Instant) -> bool {
+        if changed {
+            self.previous = self.current.take().or(self.previous);
+            self.file.clear();
+            self.started = Some(now);
+        } else if self.next.is_some_and(|t| t > now) {
+            return false;
+        }
+        let age = now.duration_since(*self.started.get_or_insert(now));
+        let delay = match age.as_secs() {
+            0 => 450,
+            1..=2 => 1000,
+            3..=7 => 2400,
+            _ if self.file.is_empty() => 5000,
+            _ => 20000,
+        };
+        self.next = Some(now + Duration::from_millis(delay));
+        true
+    }
+
+    fn accepts(&self, hash: u64, now: Instant) -> bool {
+        // Consecutive tracks may share an album. Give SMTC a short grace period.
+        self.current != Some(hash) && !(self.previous == Some(hash)
+            && self.started.is_some_and(|at| now.duration_since(at) < Duration::from_millis(950)))
+    }
 }
 
 #[derive(Default)]
@@ -74,6 +109,47 @@ mod timeline_tests {
     use super::*;
 
     #[test]
+    fn delayed_cover_replaces_the_old_image_even_for_identical_titles() {
+        let now = Instant::now();
+        let mut art = Artwork::default();
+        assert!(art.due(true, now));
+        art.current = Some(7);
+        art.file = "before.png".into();
+        assert!(!art.due(false, now));
+        assert!(art.due(true, now));
+        assert!(art.file.is_empty());
+        assert!(!art.accepts(7, now));
+        assert!(art.accepts(8, now));
+        let later = now + Duration::from_secs(2);
+        assert!(art.due(false, later));
+        assert!(art.accepts(7, later)); // same album
+        art.current = Some(7);
+        assert!(!art.accepts(7, later));
+        assert!(art.accepts(8, later));
+        assert!(art.due(false, later + Duration::from_secs(30)));
+        assert_ne!(cover_hash(b"first"), cover_hash(b"second"));
+    }
+
+    #[test]
+    fn cache_drops_old_images_but_protects_current_and_unrelated_files() {
+        let dir = std::env::temp_dir().join(format!("duo-art-{}-{}", std::process::id(), filetime_now()));
+        std::fs::create_dir(&dir).unwrap();
+        let current = dir.join("0000000000000000.glass.png");
+        let other = dir.join("custom.png");
+        for i in 0..=MAX_COVERS {
+            std::fs::write(dir.join(format!("{i:016x}.glass.png")), [1]).unwrap();
+        }
+        std::fs::write(&other, [2]).unwrap();
+        prune(&dir, &current);
+        assert!(current.is_file() && other.is_file());
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), MAX_COVERS + 1);
+        for f in std::fs::read_dir(&dir).unwrap() {
+            std::fs::remove_file(f.unwrap().path()).unwrap();
+        }
+        std::fs::remove_dir(dir).unwrap();
+    }
+
+    #[test]
     fn new_title_waits_for_matching_windows_timeline() {
         let mut clock = Timeline::default();
         assert!(clock.ready(true, 100, 164_000));
@@ -85,10 +161,10 @@ mod timeline_tests {
 }
 
 /// Where the found session id is kept between runs.
-fn id_file() -> PathBuf {
-    crate::scripts_dir()
+fn id_file(player: Player) -> Option<PathBuf> {
+    Some(crate::scripts_dir()?
         .join("carbon_vi")
-        .join("smtc_session.txt")
+        .join(player.cache()))
 }
 
 /// A plausible app id: short, printable, no path or line breaks.
@@ -96,8 +172,7 @@ fn plausible_id(id: &str) -> bool {
     !id.is_empty() && id.len() <= 200 && id.chars().all(|c| c.is_ascii_graphic())
 }
 
-/// Visible top-level windows that belong to the desktop Spotify executable.
-pub(crate) fn spotify_windows() -> Vec<windows::Win32::Foundation::HWND> {
+pub(crate) fn player_windows(player: Player) -> Vec<windows::Win32::Foundation::HWND> {
     use windows::core::{BOOL, PWSTR};
     use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM};
     use windows::Win32::System::Threading::{
@@ -108,7 +183,7 @@ pub(crate) fn spotify_windows() -> Vec<windows::Win32::Foundation::HWND> {
         EnumWindows, GetWindowTextW, GetWindowThreadProcessId, IsWindowVisible,
     };
 
-    fn is_spotify(pid: u32) -> bool {
+    fn matches_player(pid: u32, player: Player) -> bool {
         let Ok(h) = (unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }) else {
             return false;
         };
@@ -118,21 +193,19 @@ pub(crate) fn spotify_windows() -> Vec<windows::Win32::Foundation::HWND> {
             QueryFullProcessImageNameW(h, PROCESS_NAME_WIN32, PWSTR(buf.as_mut_ptr()), &mut len)
         };
         let _ = unsafe { CloseHandle(h) };
-        ok.is_ok()
-            && String::from_utf16_lossy(&buf[..len as usize])
-                .to_lowercase()
-                .ends_with("\\spotify.exe")
+        ok.is_ok() && String::from_utf16_lossy(&buf[..len as usize])
+            .rsplit('\\').next().is_some_and(|exe| player.executable(exe))
     }
 
     unsafe extern "system" fn each(hwnd: HWND, lparam: LPARAM) -> BOOL {
-        let out = unsafe { &mut *(lparam.0 as *mut Vec<HWND>) };
+        let (player, out) = unsafe { &mut *(lparam.0 as *mut (Player, Vec<HWND>)) };
         if unsafe { IsWindowVisible(hwnd) }.as_bool() {
             let mut buf = [0u16; 512];
             let n = unsafe { GetWindowTextW(hwnd, &mut buf) };
             if n > 0 {
                 let mut pid = 0u32;
                 unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
-                if pid != 0 && is_spotify(pid) {
+                if pid != 0 && matches_player(pid, *player) {
                     out.push(hwnd);
                 }
             }
@@ -140,14 +213,14 @@ pub(crate) fn spotify_windows() -> Vec<windows::Win32::Foundation::HWND> {
         BOOL(1)
     }
 
-    let mut windows: Vec<HWND> = Vec::new();
-    let _ = unsafe { EnumWindows(Some(each), LPARAM(&mut windows as *mut Vec<HWND> as isize)) };
-    windows
+    let mut windows = (player, Vec::<HWND>::new());
+    let _ = unsafe { EnumWindows(Some(each), LPARAM(&mut windows as *mut _ as isize)) };
+    windows.1
 }
 
-fn spotify_window_titles() -> Vec<String> {
+fn player_window_titles(player: Player) -> Vec<String> {
     use windows::Win32::UI::WindowsAndMessaging::GetWindowTextW;
-    spotify_windows()
+    player_windows(player)
         .into_iter()
         .filter_map(|hwnd| {
             let mut buf = [0u16; 512];
@@ -158,6 +231,10 @@ fn spotify_window_titles() -> Vec<String> {
 }
 
 impl Smtc {
+    pub(crate) fn for_player(player: Player) -> Self {
+        Self { player, ..Self::default() }
+    }
+
     pub fn seek(&mut self, ms: i64) -> Option<bool> {
         self.session()?
             .TryChangePlaybackPositionAsync(ms.clamp(0, 86_400_000) * 10_000)
@@ -170,10 +247,16 @@ impl Smtc {
         if self.mgr.is_none() {
             self.mgr = Manager::RequestAsync().ok()?.join().ok();
         }
-        let sessions = self.mgr.as_ref()?.GetSessions().ok()?;
-        let all: Vec<Session> = (0..sessions.Size().ok()?)
+        let Ok(sessions) = self.mgr.as_ref()?.GetSessions() else {
+            self.mgr = None;
+            return None;
+        };
+        let mut all: Vec<Session> = (0..sessions.Size().ok()?)
             .filter_map(|i| sessions.GetAt(i).ok())
             .collect();
+        if all.len() > 1 {
+            all.sort_by_cached_key(|s| s.GetPlaybackInfo().and_then(|i| i.PlaybackStatus()).ok() != Some(Status::Playing));
+        }
         let id_of = |s: &Session| {
             s.SourceAppUserModelId()
                 .map(|id| id.to_string())
@@ -181,27 +264,33 @@ impl Smtc {
         };
         if !self.id_loaded {
             self.id_loaded = true;
-            if let Ok(text) = std::fs::read_to_string(id_file()) {
+            if let Some(text) = id_file(self.player).and_then(|p| std::fs::read_to_string(p).ok()) {
                 let id = text.trim().to_string();
                 if plausible_id(&id) {
-                    self.spotify_id = Some(id);
+                    self.session_id = Some(id);
                 }
             }
         }
 
-        // 1. A session named after Spotify, or the one found before by its window.
+        // Prefer a named session over an opaque id learned from the player window.
+        if let Some(s) = all.iter().find(|s| self.player.session(&id_of(s))) {
+            return Some(s.clone());
+        }
         if let Some(s) = all.iter().find(|s| {
             let id = id_of(s);
-            id.to_lowercase().contains("spotify") || self.spotify_id.as_deref() == Some(id.as_str())
+            self.session_id.as_deref() == Some(id.as_str())
         }) {
             return Some(s.clone());
         }
-        // 2. The session whose song is the one in Spotify.exe's window title.
-        let titles = spotify_window_titles();
+        let titles = player_window_titles(self.player);
         if titles.is_empty() {
             return None;
         }
         for s in &all {
+            let id = id_of(s);
+            if !id.starts_with("Chromium.") || !plausible_id(&id) {
+                continue;
+            }
             let Some(props) = s
                 .TryGetMediaPropertiesAsync()
                 .ok()
@@ -214,17 +303,18 @@ impl Smtc {
                 continue;
             }
             let artist = props.Artist().map(|t| t.to_string()).unwrap_or_default();
-            let full = format!("{artist} - {title}");
-            if titles
-                .iter()
-                .any(|w| *w == full || (artist.is_empty() && w.ends_with(&title)))
-            {
-                let id = id_of(s);
-                crate::log(&format!("spotify: session found by window title ({id})"));
-                if plausible_id(&id) && self.spotify_id.as_deref() != Some(id.as_str()) {
-                    let _ = std::fs::write(id_file(), &id);
+            if titles.iter().any(|w| {
+                let text = w.trim_end_matches(" — Яндекс Музыка").replace(" — ", " - ");
+                text == format!("{artist} - {title}") || text == format!("{title} - {artist}")
+                    || (artist.is_empty() && text == title)
+            }) {
+                crate::log(&format!("{}: session found by window title ({id})", self.player.name()));
+                if self.session_id.as_deref() != Some(id.as_str()) {
+                    if let Some(path) = id_file(self.player) {
+                        let _ = std::fs::write(path, &id);
+                    }
                 }
-                self.spotify_id = Some(id);
+                self.session_id = Some(id);
                 return Some(s.clone());
             }
         }
@@ -272,14 +362,22 @@ impl Smtc {
             progress_ms = ((pos + ahead) / 10_000).clamp(0, duration_ms.max(0));
         }
 
-        // The cover only changes with the song: read Spotify's thumbnail once per song.
-        let key = format!("{title}\u{1}{artist}\u{1}{album}");
-        let timing = self
-            .timeline
-            .ready(key != self.song_key, stamp, duration_ms);
-        if key != self.song_key || self.cover.is_empty() {
+        let number = props.TrackNumber().unwrap_or(-1);
+        let key = format!("{}\u{1}{title}\u{1}{artist}\u{1}{album}\u{1}{number}", self.player.name());
+        let changed = !title.is_empty() && key != self.song_key;
+        let timing = !title.is_empty() && self.timeline.ready(changed, stamp, duration_ms);
+        let now = Instant::now();
+        if !title.is_empty() && self.art.due(changed, now) {
             self.song_key = key;
-            self.cover = save_cover(&props, &self.song_key).unwrap_or_default();
+            if let Some(bytes) = thumbnail(&props) {
+                let hash = cover_hash(&bytes);
+                if self.art.accepts(hash, now) {
+                    if let Some(file) = save_cover(&bytes, hash) {
+                        self.art.current = Some(hash);
+                        self.art.file = file;
+                    }
+                }
+            }
         }
         Some(Now {
             playing,
@@ -288,7 +386,7 @@ impl Smtc {
             progress_ms,
             duration_ms,
             timing,
-            cover: self.cover.clone(),
+            cover: self.art.file.clone(),
             shuffle,
             repeat,
         })
@@ -307,6 +405,13 @@ impl Smtc {
     }
     pub fn pause(&mut self) -> Option<bool> {
         self.session()?.TryPauseAsync().ok()?.join().ok()
+    }
+    pub fn pause_if_playing(&mut self) -> Option<bool> {
+        let session = self.session()?;
+        if session.GetPlaybackInfo().ok()?.PlaybackStatus().ok()? != Status::Playing {
+            return Some(false);
+        }
+        session.TryPauseAsync().ok()?.join().ok()
     }
     pub fn next_track(&mut self) -> Option<bool> {
         self.session()?.TrySkipNextAsync().ok()?.join().ok()
@@ -352,55 +457,39 @@ fn filetime_now() -> i64 {
     (d.as_nanos() / 100) as i64 + 116_444_736_000_000_000
 }
 
-pub(crate) fn fnv(s: &str) -> u64 {
-    s.bytes().fold(0xcbf29ce484222325, |h, b| {
+fn cover_hash(bytes: &[u8]) -> u64 {
+    bytes.iter().fold(0xcbf29ce484222325, |h, &b| {
         (h ^ b as u64).wrapping_mul(0x100000001b3)
     })
 }
 
-/// Write the song's thumbnail under scripts/carbon_vi/covers (VISE's
-/// draw_image reads only there; it caches by path, hence one file per song).
-fn save_cover(
+fn thumbnail(
     props: &windows::Media::Control::GlobalSystemMediaTransportControlsSessionMediaProperties,
-    key: &str,
-) -> Option<String> {
-    let rel = format!("carbon_vi/covers/{:016x}.jpg", fnv(key));
-    let path = crate::scripts_dir().join(&rel);
-    let dir = path.parent()?.to_path_buf();
-    let bytes = if path.exists() {
-        if std::fs::metadata(&path).ok()?.len() > MAX_THUMB {
-            return None;
-        }
-        std::fs::read(&path).ok()?
-    } else {
-        let stream = props.Thumbnail().ok()?.OpenReadAsync().ok()?.join().ok()?;
-        let size = stream.Size().ok()?;
-        if size == 0 || size > MAX_THUMB {
-            return None;
-        }
-        let reader = DataReader::CreateDataReader(&stream.GetInputStreamAt(0).ok()?).ok()?;
-        let n = reader.LoadAsync(size as u32).ok()?.join().ok()?;
-        if u64::from(n) != size {
-            return None;
-        }
-        let mut bytes = vec![0u8; n as usize];
-        reader.ReadBytes(&mut bytes).ok()?;
-        std::fs::create_dir_all(&dir).ok()?;
-        write_cover(&path, &bytes).ok()?;
-        bytes
-    };
-    // Keep old sRGB covers separate from the linear Phone Glass image.
-    let rounded = path.with_extension("linear.png");
-    let has_rounded = rounded.is_file();
-    let ready = has_rounded
-        || crate::cover::prepare(&bytes).is_some_and(|png| write_cover(&rounded, &png).is_ok());
-    prune(&dir, &path);
-    let file = if ready {
-        format!("{}linear.png", &rel[..rel.len() - 3])
-    } else {
-        rel
-    };
-    Some(file)
+) -> Option<Vec<u8>> {
+    let stream = props.Thumbnail().ok()?.OpenReadAsync().ok()?.join().ok()?;
+    let size = stream.Size().ok()?;
+    if size == 0 || size > MAX_THUMB { return None; }
+    let reader = DataReader::CreateDataReader(&stream.GetInputStreamAt(0).ok()?).ok()?;
+    let n = reader.LoadAsync(size as u32).ok()?.join().ok()?;
+    if u64::from(n) != size { return None; }
+    let mut bytes = vec![0u8; n as usize];
+    reader.ReadBytes(&mut bytes).ok()?;
+    Some(bytes)
+}
+
+// Phone Glass caches by path. Name each PNG after the actual thumbnail bytes.
+// Store just the prepared image, avoiding a second raw file and redundant decodes.
+fn save_cover(bytes: &[u8], hash: u64) -> Option<String> {
+    let rel = format!("carbon_vi/covers/{hash:016x}.glass.png");
+    let path = crate::scripts_dir()?.join(&rel);
+    let dir = path.parent()?;
+    if !path.is_file() {
+        let png = crate::cover::prepare(bytes)?;
+        std::fs::create_dir_all(dir).ok()?;
+        write_cover(&path, &png).ok()?;
+        prune(dir, &path);
+    }
+    Some(rel)
 }
 
 fn write_cover(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
@@ -414,7 +503,7 @@ fn write_cover(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
     Ok(())
 }
 
-fn prune(dir: &PathBuf, current: &std::path::Path) {
+fn prune(dir: &std::path::Path, current: &std::path::Path) {
     let Ok(rd) = std::fs::read_dir(dir) else {
         return;
     };
@@ -422,8 +511,8 @@ fn prune(dir: &PathBuf, current: &std::path::Path) {
         .filter_map(|e| e.ok())
         .filter(|e| {
             e.file_name().to_str().is_some_and(|s| {
-                s.len() == 20
-                    && s.ends_with(".jpg")
+                ((s.len() == 20 && s.ends_with(".jpg"))
+                    || (s.len() == 26 && s.ends_with(".glass.png")))
                     && s.bytes().take(16).all(|c| c.is_ascii_hexdigit())
             })
         })
@@ -435,7 +524,7 @@ fn prune(dir: &PathBuf, current: &std::path::Path) {
     }
     files.sort();
     for (_, p) in &files[..=files.len() - MAX_COVERS] {
-        if std::fs::remove_file(p).is_ok() {
+        if std::fs::remove_file(p).is_ok() && p.extension().is_some_and(|e| e == "jpg") {
             let _ = std::fs::remove_file(p.with_extension("png"));
             let _ = std::fs::remove_file(p.with_extension("linear.png"));
         }

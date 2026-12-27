@@ -8,7 +8,7 @@ Run the build from the repository root using PowerShell 7 and Rust 1.100.1 for W
 ./package.ps1 -ViseBundle 'C:/path/to/VISE-Phone-Glass.zip'
 ```
 
-Supply the VISE Phone Glass bundle shipped with the previous full release, `CarbonVI/VISE-Phone-Glass.zip`. The packaging script verifies its SHA-256 before staging the files for the first-run installer. The full archive includes the original dependency ZIP for licenses and source provenance. Without `-ViseBundle`, the script builds the core archive for a setup that already has compatible VISE.
+Use `CarbonVI/VISE-Phone-Glass.zip` from the original v1.0.0 full archive. The build verifies its SHA-256 and stages runtime files in `CarbonVI/VISE/`. It omits the XInput proxy and preserves notices and source patches in `CarbonVI/licenses/VISE-Phone-Glass/`. The ASI calls `vise_core_bootstrap` with an absolute runtime directory. Builds without `-ViseBundle` are Core builds for developers and require those same Phone Glass files and stock configuration inside the mod. A global VISE installation cannot supply them.
 
 To build with the network disabled:
 
@@ -18,7 +18,7 @@ To build with the network disabled:
 
 Offline builds require cached Cargo dependencies. By default, the archives and `SHA256SUMS.txt` are written to `dist`. The binary archive includes the bilingual installation guide. The source archive includes the bilingual README, license notices, and release notes.
 
-The build also produces the Light archive and its `.zip.sha256` checksum. To build only Light without compiling the phone plugin or supplying the VISE bundle, run `./package.ps1 -LightOnly`.
+The build tests and packages Spotify, Yandex and Duo separately. The single-service builds use the `spotify-only` and `yandex-only` features of the radio crate. Duo is the default with neither feature enabled. All three share one phone plugin. The build also produces the Light archive and its `.zip.sha256` checksum. To build only Light without compiling the phone plugin or supplying the VISE bundle, run `./package.ps1 -LightOnly`.
 
 ## GitHub About
 

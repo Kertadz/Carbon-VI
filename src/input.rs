@@ -28,17 +28,17 @@ struct ShortcutEdges {
 }
 
 impl ShortcutEdges {
-    fn sample(&mut self, input: Option<(Bindings, ShortcutButtons)>) -> u8 {
+    fn sample(&mut self, input: Option<(Bindings, ShortcutButtons)>, enabled: bool) -> u8 {
         let before = std::mem::replace(&mut self.last, input);
         let (Some((bindings, down)), Some((previous, before))) = (input, before) else {
             return 0;
         };
-        if bindings != previous {
+        if !enabled {
             return 0;
         }
         let mut actions = 0;
         for (i, (key, old_key)) in down.into_iter().zip(before).enumerate() {
-            if key && !old_key {
+            if key && !old_key && bindings[i] == previous[i] {
                 actions |= 1 << i;
             }
         }
@@ -370,21 +370,27 @@ impl Worker {
                     } else {
                         capture_before = None;
                     }
-                    let shortcuts_active = foreground && !requested && capture == 0;
+                    // Track held keys while the phone owns input. Closing the phone must
+                    // neither replay the closing key nor swallow the first new press.
+                    let shortcuts_active = !requested && capture == 0;
                     let readings =
                         BINDINGS
                             .lock()
                             .ok()
-                            .filter(|_| shortcuts_active)
+                            .filter(|_| foreground)
                             .map(|bindings| {
                                 let down = bindings
                                     .map(|key| key != 0 && unsafe { GetAsyncKeyState(key) } < 0);
                                 (*bindings, down)
                             });
-                    let actions = shortcuts.sample(readings);
+                    let actions = shortcuts.sample(readings, shortcuts_active);
                     for i in 0..SHORTCUT_COUNT {
                         if actions & (1 << i) != 0 {
-                            crate::emit("carbon:shortcut", &json!({"action": i + 1}).to_string());
+                            let Some((bindings, _)) = readings else { continue };
+                            if stock_release.is_some_and(|(held, _)| i32::from(held) == bindings[i]) {
+                                continue;
+                            }
+                            crate::emit("carbon:shortcut", &json!({"action": i + 1,"key": bindings[i]}).to_string());
                         }
                     }
                     if sample != active {
@@ -513,15 +519,30 @@ mod tests {
         let mut held = up;
         held[0] = true;
         held[6] = true;
-        assert_eq!(edges.sample(Some((bindings, held))), 0);
-        assert_eq!(edges.sample(Some((bindings, up))), 0);
-        assert_eq!(edges.sample(Some((bindings, held))), 0b1000001);
-        assert_eq!(edges.sample(Some((bindings, held))), 0);
-        assert_eq!(edges.sample(None), 0);
-        assert_eq!(edges.sample(Some((bindings, held))), 0);
+        assert_eq!(edges.sample(Some((bindings, held)), true), 0);
+        assert_eq!(edges.sample(Some((bindings, up)), true), 0);
+        assert_eq!(edges.sample(Some((bindings, held)), true), 0b1000001);
+        assert_eq!(edges.sample(Some((bindings, held)), true), 0);
+        assert_eq!(edges.sample(None, true), 0);
+        assert_eq!(edges.sample(Some((bindings, held)), true), 0);
         bindings[0] = 73;
-        assert_eq!(edges.sample(Some((bindings, held))), 0);
-        assert_eq!(edges.sample(Some((bindings, up))), 0);
-        assert_eq!(edges.sample(Some((bindings, held))), 0b1000001);
+        assert_eq!(edges.sample(Some((bindings, held)), true), 0);
+        assert_eq!(edges.sample(Some((bindings, up)), true), 0);
+        assert_eq!(edges.sample(Some((bindings, held)), true), 0b1000001);
+    }
+
+    #[test]
+    fn first_press_after_closing_phone_works_without_replaying_back() {
+        let mut edges = ShortcutEdges::default();
+        let mut bindings = [0; SHORTCUT_COUNT];
+        bindings[3] = 71;
+        bindings[7] = 82;
+        let mut keys = [false; SHORTCUT_COUNT];
+        assert_eq!(edges.sample(Some((bindings, keys)), false), 0);
+        keys[7] = true;
+        assert_eq!(edges.sample(Some((bindings, keys)), false), 0);
+        keys[3] = true;
+        assert_eq!(edges.sample(Some((bindings, keys)), true), 1 << 3);
+        assert_eq!(edges.sample(Some((bindings, keys)), true), 0);
     }
 }

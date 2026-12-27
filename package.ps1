@@ -41,31 +41,56 @@ if ($ViseBundle) {
     }
     $viseStage = Join-Path $staging 'VISE'
     Expand-Archive -LiteralPath $ViseBundle -DestinationPath $viseStage
-    $env:CARBON_VISE_RUNNER = Join-Path $viseStage 'runner-files'
-} else {
-    Remove-Item Env:CARBON_VISE_RUNNER -ErrorAction SilentlyContinue
+    $runner = Join-Path $viseStage 'runner-files'
+    foreach ($file in 'vise_core.dll','vise.ini','plugins/vise-luau.asi','scripts/lib/game_ui.luau','profiles/1.0.2.1.json','profiles/natives.1.0.2.1.json') {
+        if (!(Test-Path -LiteralPath (Join-Path $runner $file) -PathType Leaf)) {throw "Missing VISE file $file"}
+    }
 }
 cargo build --lib --release --locked
 if ($LASTEXITCODE) {throw 'Phone build failed'}
-$env:CARBON_PHONE=Join-Path $env:CARGO_TARGET_DIR 'release/carbon_vi.dll'
-cargo test --manifest-path radio/asi/Cargo.toml --locked --lib -- --skip live
-if ($LASTEXITCODE) {throw 'Radio tests failed'}
-cargo build --manifest-path radio/asi/Cargo.toml --locked --release --lib
-if ($LASTEXITCODE) {throw 'Radio build failed'}
-$hashes = & {
-    $base=Join-Path $staging "Spotify"
+$phone = Join-Path $release 'carbon_vi.dll'
+$hashes = foreach ($edition in 'Spotify','Yandex','Duo') {
+    $features = switch ($edition) {
+        'Spotify' { '--features'; 'spotify-only' }
+        'Yandex' { '--features'; 'yandex-only' }
+    }
+    $featureArgs = @($features | Where-Object { $_ })
+    cargo test --manifest-path radio/asi/Cargo.toml --locked --lib @featureArgs -- --skip live | Out-Host
+    if ($LASTEXITCODE) {throw "$edition radio tests failed"}
+    cargo build --manifest-path radio/asi/Cargo.toml --locked --release --lib @featureArgs | Out-Host
+    if ($LASTEXITCODE) {throw "$edition build failed"}
+    $base=Join-Path $staging $edition
     $data=Join-Path $base 'CarbonVI'
     New-Item -ItemType Directory -Force $data | Out-Null
     Copy-Item -LiteralPath (Join-Path $release 'carbon_radio.dll') -Destination (Join-Path $base 'CarbonVI.asi')
-    Copy-Item -LiteralPath 'CarbonVI.toml' -Destination $base
+    Copy-Item -LiteralPath 'CarbonVI.toml' -Destination $data
     Copy-Item -LiteralPath 'docs/INSTALL.md','CHANGELOG.md','LICENSE','licenses' -Destination $data -Recurse
     New-Item -ItemType Directory -Force (Join-Path $data 'radio') | Out-Null
     Copy-Item -LiteralPath 'radio/NOTICE.md','radio/LICENSE' -Destination (Join-Path $data 'radio')
-    Set-Content -LiteralPath (Join-Path $data 'spotify.enabled') -Encoding ASCII -Value "Carbon VI $version"
+    Set-Content -LiteralPath (Join-Path $data 'player.enabled') -Encoding ASCII -Value "Carbon VI $version $edition"
+    $runtime = Join-Path $data 'VISE'
+    $plugins = Join-Path $runtime 'plugins'
+    $scripts = Join-Path $runtime 'scripts'
+    $assets = Join-Path $scripts 'carbon_vi'
+    New-Item -ItemType Directory -Force $plugins,$assets | Out-Null
+    Copy-Item -LiteralPath $phone -Destination (Join-Path $plugins 'carbon_vi.asi')
+    Copy-Item -LiteralPath 'scripts/carbon_vi.luau' -Destination $scripts
+    Copy-Item -LiteralPath 'scripts/carbon_vi/icon.png','scripts/carbon_vi/carbon-phone.ttf','scripts/carbon_vi/carbon-phone-bold.ttf' -Destination $assets
+    Copy-Item -Path 'scripts/carbon_vi/lucide-*.png','scripts/carbon_vi/glass-*.png' -Destination $assets
     if ($ViseBundle) {
-        Copy-Item -LiteralPath $ViseBundle -Destination (Join-Path $data 'VISE-Phone-Glass.zip')
+        # The ASI calls the public bootstrap API. Never ship the runner's XInput proxy.
+        foreach ($item in 'vise.ini','vise_core.dll','profiles') {
+            Copy-Item -LiteralPath (Join-Path $runner $item) -Destination $runtime -Recurse
+        }
+        Copy-Item -LiteralPath (Join-Path $runner 'plugins/vise-luau.asi') -Destination $plugins
+        Copy-Item -LiteralPath (Join-Path $runner 'scripts/lib') -Destination $scripts -Recurse
+        $notices = Join-Path $data 'licenses/VISE-Phone-Glass'
+        New-Item -ItemType Directory -Force $notices | Out-Null
+        foreach ($item in 'licenses','source','README.md') {
+            Copy-Item -LiteralPath (Join-Path $viseStage $item) -Destination $notices -Recurse
+        }
     }
-    $name=if ($ViseBundle) { "Carbon-VI-v$version-Windows-x64.zip" } else { "Carbon-VI-v$version-Windows-x64-Core.zip" }
+    $name=if ($ViseBundle) { "Carbon-VI-v$version-$edition-Portable-Windows-x64.zip" } else { "Carbon-VI-v$version-$edition-Windows-x64-Core.zip" }
     $zip=Join-Path $Artifacts $name
     Compress-Archive -Path "$base/*" -DestinationPath $zip -Force
     $h=(Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
@@ -83,7 +108,7 @@ foreach ($entry in $sourceEntries) {
     foreach ($file in $files) {
         $relative = [IO.Path]::GetRelativePath($PSScriptRoot, $file.FullName)
         if ($relative -match '(^|[\\/])(target|Clients|fonts|covers|thumbnails|\.git)([\\/]|$)' -or
-            $file.Name -match '(\.(key|log|previous|part|tmp|enabled|carbon-backup|exe|dll|asi|library\.json)$)|^smtc_session\.txt$') {
+            $file.Name -match '(\.(key|log|previous|part|tmp|enabled|carbon-backup|exe|dll|asi|library\.json)$)|^smtc_(session|yandex)\.txt$') {
             continue
         }
         $dest = Join-Path $stageSource $relative

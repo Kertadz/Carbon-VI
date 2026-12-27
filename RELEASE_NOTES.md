@@ -1,59 +1,44 @@
 ## Русский
 
-Carbon VI добавляет плеер Spotify в игровой телефон GTA VI на VODKA. Выход звука можно переключать прямо внизу плеера.
+**Carbon VI 1.1.0** добавляет Яндекс Музыку, интерфейс Liquid Glass и общий регулятор громкости для режимов «Радио» и «Напрямую».
 
-- **Радио** воспроизводит Spotify через станцию Carbon VI в машине или игровых наушниках. Громкость станции регулируется в телефоне.
-- **Напрямую** использует обычный выход Spotify через Windows.
-- Для автонастройки станции в машине и прямого режима можно назначить отдельные клавиши. Интерфейс поддерживает клавиатуру, Xbox и DualSense.
-- Плеер показывает обложку и название трека и поддерживает паузу, переключение, перемешивание и повтор.
+### Выберите одну сборку для Windows x64
 
-### Установка
+| Сборка | Возможности |
+| --- | --- |
+| [Duo](https://github.com/Kertadz/Carbon-VI/releases/download/v1.1.0/Carbon-VI-v1.1.0-Duo-Portable-Windows-x64.zip) | Spotify и Яндекс Музыка. Выберите название сервиса над обложкой, чтобы переключиться. |
+| [Spotify](https://github.com/Kertadz/Carbon-VI/releases/download/v1.1.0/Carbon-VI-v1.1.0-Spotify-Portable-Windows-x64.zip) | Полный плеер только для Spotify Desktop. |
+| [Яндекс Музыка](https://github.com/Kertadz/Carbon-VI/releases/download/v1.1.0/Carbon-VI-v1.1.0-Yandex-Portable-Windows-x64.zip) | Полный плеер для настольной Яндекс Музыки. Поддержка экспериментальная. |
+| [Light](https://github.com/Kertadz/Carbon-VI/releases/download/v1.1.0/Carbon-VI-v1.1.0-Windows-x64-Light.zip) | Радио для уже запущенного Spotify без телефона и VISE. |
 
-Скачайте **Carbon-VI-v1.0.0-Windows-x64.zip** и распакуйте содержимое в **VODKA → Моды → Открыть папку модов**. Включите Carbon VI и откройте Spotify на ПК. При первой установке на чистый VODKA после первого запуска перезапустите игру один раз. [Руководство по установке](https://github.com/Kertadz/Carbon-VI/blob/main/docs/INSTALL.md#русский)
+### Что изменилось
 
-### Carbon VI Light
+- Телефон показывает состояние подключения. Если на паузе появилось «Нажми Play», нажмите воспроизведение один раз. При создании аудиосеанса возможен короткий звук через Windows.
+- Громкость синхронизируется с ползунком плеера, если он доступен через Windows. Иначе используется микшер этого приложения.
+- Обложка обновляется, даже когда Windows передаёт её позже названия трека. Исправлена обработка горячих клавиш при закрытом телефоне.
+- В полных сборках компоненты телефона, кэш и журналы остаются внутри `mods/CarbonVI/`. Файлы старых установок не удаляются.
 
-На станции **Carbon VI** в машине и игровых наушниках звучит то, что уже играет в настольном Spotify. Выбор треков и пауза остаются в Spotify. Для установки нужен один файл `CarbonVI-Light.asi`. Игровой телефон, VISE и Spicetify не нужны.
+Перед обновлением закройте игру и сохраните настройки. Распакуйте одну сборку Portable в **VODKA → Моды → Открыть папку модов** и включите `CarbonVI.asi`. Если уже запущен другой VISE, встроенный телефон пропустит запуск.
 
-1. В **VODKA → Моды → Открыть папку модов** скопируйте `CarbonVI-Light.asi` из ZIP.
-2. Включите Light в списке модов. Если включены `CarbonVI.asi` или `vi_radio.asi`, отключите их перед запуском игры.
-3. Запустите воспроизведение в Spotify на ПК и выберите **Carbon VI** в колесе радио.
+[Установка и диагностика](https://github.com/Kertadz/Carbon-VI/blob/v1.1.0/docs/INSTALL.md#русский) · [Инструкция для Light](https://github.com/Kertadz/Carbon-VI/blob/v1.1.0/docs/INSTALL-LIGHT.md#русский)
 
-[Скачать Light для Windows x64](https://github.com/Kertadz/Carbon-VI/releases/download/v1.0.0/Carbon-VI-v1.0.0-Windows-x64-Light.zip) · [Совместимость и диагностика](https://github.com/Kertadz/Carbon-VI/blob/main/docs/INSTALL-LIGHT.md#русский)
-
-### Обратная связь
-
-Разработчик [Kertadz](https://github.com/Kertadz) · [Telegram @kertadz](https://t.me/kertadz) · [GitHub Issues](https://github.com/Kertadz/Carbon-VI/issues)
-
-При поддержке [UltraVPN](https://UltraVPN.uk) для пользователей из России. [Telegram спонсора](https://ultraprovpnbot.t.me)
-
----
+![Интерфейс Liquid Glass на тестовых данных](https://raw.githubusercontent.com/Kertadz/Carbon-VI/v1.1.0/docs/media/phone-preview.png)
 
 ## English
 
-Carbon VI puts a Spotify player on the in-game phone in GTA VI on VODKA. Switch outputs from the bottom of the player.
+**Carbon VI 1.1.0** adds Yandex Music, a Liquid Glass phone interface and one volume control for Radio and Direct.
 
-- **Radio** plays Spotify through the Carbon VI station in vehicles or in-game earbuds. Adjust the station volume from the phone.
-- **Direct** uses Spotify’s normal Windows audio output.
-- Assign separate keyboard shortcuts for vehicle auto-tuning and Direct. Navigate the phone with a keyboard, Xbox controller, or DualSense.
-- View track titles and cover art, pause, skip, shuffle, and repeat.
+Choose one Windows x64 package from the table above. **Duo** switches between Spotify and Yandex Music from the service name above the cover. **Spotify** and **Yandex** each support one desktop app. Yandex Music support is experimental. **Light** routes Spotify Desktop audio without the phone or VISE.
 
-### Installation
+- Press Play to start a paused player that has no audio session yet. You may briefly hear desktop audio during startup.
+- Both output modes sync with the accessible player slider, with the Windows per-app mixer as a fallback.
+- Artwork refreshes when Windows delivers it late. Shortcuts work with the phone closed.
+- The full portable editions keep the phone, cache and logs in `mods/CarbonVI/`. Earlier installation files are left untouched.
 
-Download **Carbon-VI-v1.0.0-Windows-x64.zip** and extract it under **VODKA → Mods → Open mods folder**. Enable Carbon VI and open Spotify Desktop. On a clean VODKA setup, restart the game once after its first launch. [Installation guide](https://github.com/Kertadz/Carbon-VI/blob/main/docs/INSTALL.md#english)
+Close the game and back up your settings. Extract one Portable ZIP into **VODKA → Mods → Open mods folder** and enable `CarbonVI.asi`. The built-in phone skips startup if a separate VISE runtime is already loaded.
 
-### Carbon VI Light
+[Installation and troubleshooting](https://github.com/Kertadz/Carbon-VI/blob/v1.1.0/docs/INSTALL.md#english) · [Light guide](https://github.com/Kertadz/Carbon-VI/blob/v1.1.0/docs/INSTALL-LIGHT.md#english) · [SHA-256](https://github.com/Kertadz/Carbon-VI/releases/download/v1.1.0/SHA256SUMS.txt)
 
-The **Carbon VI** station plays your current Spotify Desktop audio through the vehicle radio and in-game earbuds. Pick tracks and pause in Spotify. Light installs as a single `CarbonVI-Light.asi` file and runs without the phone app, VISE, or Spicetify.
+[GitHub Issues](https://github.com/Kertadz/Carbon-VI/issues) · [Telegram @kertadz](https://t.me/kertadz)
 
-1. Open **VODKA → Mods → Open mods folder** and copy `CarbonVI-Light.asi` from the ZIP.
-2. Enable Light in the mod list. If `CarbonVI.asi` or `vi_radio.asi` is enabled, disable it before launching the game.
-3. Start playback in Spotify Desktop and select **Carbon VI** in the in-game radio wheel.
-
-[Download Light for Windows x64](https://github.com/Kertadz/Carbon-VI/releases/download/v1.0.0/Carbon-VI-v1.0.0-Windows-x64-Light.zip) · [Compatibility and troubleshooting](https://github.com/Kertadz/Carbon-VI/blob/main/docs/INSTALL-LIGHT.md#english)
-
-### Feedback
-
-Developer [Kertadz](https://github.com/Kertadz) · [Telegram @kertadz](https://t.me/kertadz) · [GitHub Issues](https://github.com/Kertadz/Carbon-VI/issues)
-
-Supported by [UltraVPN](https://UltraVPN.uk) for users in Russia. [Sponsor Telegram](https://ultraprovpnbot.t.me)
+При поддержке [UltraVPN](https://UltraVPN.uk) для пользователей из России. [Telegram спонсора](https://ultraprovpnbot.t.me)

@@ -1,3 +1,48 @@
+# Carbon VI 1.1.0 — Liquid Glass & Volume Sync
+
+- Spotify, Yandex and Duo now share volume controls in Radio and Direct. The phone reads the desktop slider first and falls back to the per-app mixer. A manual Play can start a paused player that has no audio session yet.
+- В Spotify, Yandex и Duo шкала громкости работает в «Радио» и «Напрямую». Если ползунок приложения недоступен, используется микшер этого приложения в Windows. Кнопка воспроизведения запускает плеер с паузы, когда аудиосеанс ещё не создан.
+
+## Duo — Liquid Glass
+
+- Select the service above the cover to switch. Select Radio again to retry a disconnected station. Playback retries rejected starts up to twice and respects a manual pause.
+- Refresh delayed Windows artwork, cache by image content, and keep up to 100 images. Pre-rendered glass panels keep shading out of the frame loop.
+
+## Русский
+
+- Переключайте сервис кнопкой над обложкой. Повторный выбор «Радио» запрашивает настройку станции при отсутствии подключения. При отказе плеера мод повторяет запуск до двух раз и сохраняет ручную паузу.
+- Обложки обновляются при запоздалом ответе Windows. Кэш хранит до 100 изображений и различает их по содержимому. Стеклянные панели отрисованы заранее.
+
+## Spotify, Yandex Music & Duo
+
+- Portable editions load Phone Glass directly from `mods/CarbonVI/VISE/`. All Carbon VI data stays inside the mod folder. No first-run installer or XInput proxy is required.
+- Install one full edition. Duo switches desktop players under Settings → Music service and remembers the last selection.
+- Updated the phone layout, album art, focus indicators and player colors. Yandex Music support uses the Windows media session and is experimental.
+
+## Русский
+
+- В сборках Portable телефон запускается из `mods/CarbonVI/VISE/`. Все данные Carbon VI остаются в папке мода. Установщик и прокси XInput больше не нужны.
+- Установите одну из трёх полных сборок. В Duo можно сменить плеер в разделе «Настройки → Источник музыки». Мод запоминает выбор.
+- Обновлены экран плеера, обложки и подсветка кнопок. Поддержка Яндекс Музыки через медиасессию Windows пока экспериментальная.
+
+## Full edition fixes in 1.1.0
+
+- Radio now pauses Spotify after the station stops, even if Spotify was already playing before tuning in. Returning to the station within five seconds or selecting Direct cancels the pending pause.
+- With the phone closed, shortcuts respond immediately after closing and use VISE as a fallback. Duplicate input events are filtered. Play/Pause can pause a live Spotify session outside the station.
+- Rapid seek inputs now add up while Spotify updates its timeline.
+- A missing timeline during a skip no longer brings back the previous track's cover.
+- A brief metadata gap now preserves the paused state and playback modes.
+- Native Esc and controller Back cancel shortcut capture. The timeout hint clears when retrying or choosing a key from the list.
+
+## Русский
+
+- Когда станция перестаёт звучать, режим «Радио» ставит Spotify на паузу, даже если музыка играла до выбора станции. Возврат на станцию в течение пяти секунд или выбор «Напрямую» отменяет паузу.
+- Горячие клавиши работают сразу после закрытия плеера. Добавлена резервная обработка через VISE с защитой от двойного срабатывания. Поставить Spotify на паузу можно и вне станции.
+- При быстрой перемотке плеер учитывает каждое нажатие, пока Spotify обновляет позицию.
+- При переключении трека старая обложка больше не появляется из-за временного отсутствия таймера.
+- При кратковременной потере данных Spotify плеер сохраняет индикацию паузы, повтора и перемешивания.
+- Назначение клавиши можно отменить через Esc или кнопку возврата на геймпаде. Подсказка об истечении времени исчезает при повторной попытке или выборе из списка.
+
 # Carbon VI 1.0.0
 
 - Choose Radio or Direct at the bottom of the phone player. Direct uses Spotify Desktop’s Windows audio output.

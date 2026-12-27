@@ -13,16 +13,25 @@ local function color(r,g,b)
 end
 local WHITE=color(255,255,255)
 local BLACK=color(0,0,0)
-local BG=color(18,32,49)
-local SURFACE=color(32,32,32)
-local GREY=color(179,179,179)
-local ACC=color(29,185,84)
-local TRACK=color(64,64,64)
-local DIVIDER=color(43,43,43)
+local BG=color(12,15,22)
+local SURFACE=color(28,33,44)
+local GREY=color(218,229,245)
+local TRACK={1,1,1,.25}
+local GLASS={.13,.17,.28,.46}
+local SHINE={1,1,1,.12}
+local INK=color(18,30,51)
+local themes={
+    spotify={accent=color(117,255,210),tint=color(23,78,79)},
+    yandex={accent=color(255,220,123),tint=color(90,53,60)},
+}
+local theme=themes.spotify
+local ACC=theme.accent
+local selecting=nil
 local animations=not (vise.storage and vise.storage.get("animations")=="off")
 local st, services, service, at = {},{},"",0
 local last_track_at=-10
 local switching
+local pending_seek
 local cover_at,title_at,transport_at=-10,-10,-10
 local transport_id
 local notice, untilTime, serial = "",0,0
@@ -47,13 +56,15 @@ for i=2,8 do
     bindings[i]=if key and key%1==0 and ((key>=65 and key<=90) or (key>=48 and key<=57)) then key else 0
 end
 local output_bound=false
-local tune_seq,tune_pending=nil,nil
+local volume_seq,volume_kind,wake_until=0,nil,nil
+local remembered={}
+local tune_seq,tune_pending,tune_deadline=nil,nil,0
 local cancel_tuning=false
 local function L(en,ru)
     return if language=="ru" then ru else en
 end
-local function provider()
-    return "Spotify"
+local function provider(id)
+    return if (id or service)=="yandex" then L("Yandex Music","Яндекс Музыка") else "Spotify"
 end
 local function change_language(value)
     language_mode=value
@@ -74,7 +85,9 @@ local EN_MESSAGES={
     ["Ожидание звука радио"]="Waiting for radio audio",
     ["Выберите Carbon VI в колесе радио"]="Select Carbon VI in the radio wheel",
     ["Обновите Carbon VI в VODKA"]="Update Carbon VI in VODKA",
-    ["Запустите плеер на ПК"]="Open Spotify on the PC",
+    ["Запустите плеер на ПК"]="Open the desktop player",
+    ["Плеер занят"]="Player busy",
+    ["Команда недоступна"]="Control unavailable",
     ["Spotify занят, попробуй ещё раз"]="Spotify is busy. Try again",
     ["Команда недоступна в Spotify"]="Control unavailable in Spotify"
 }
@@ -90,7 +103,8 @@ local function send(cmd,extra)
     return serial
 end
 local function send_volume()
-    send("volume",{value=if muted then 0 else radio_volume})
+    volume_seq=send("volume",{value=if muted then 0 else radio_volume})
+    remembered[service]={level=radio_volume,muted=muted,previous=previous_volume}
 end
 local function adjust_volume(value)
     if radio_volume>0 then previous_volume=radio_volume end
@@ -111,11 +125,15 @@ end
 local function send_bindings()
     local keys=table.clone(bindings)
     if not direct_allowed then keys[8]=0 end
+    -- Register keys with VISE before closing the app, even if one is still held.
+    for _,key in ipairs(keys) do
+        if key~=0 then vise.input.just_pressed(key) end
+    end
     send("bindings",{keys=keys})
 end
 local function set_direct(active)
     if active and not direct_allowed then
-        say(L("Allow Direct in audio settings","Разреши «Напрямую» в настройках звука"))
+        say(L("Allow Direct in Settings","Включи режим в настройках"))
         return
     end
     if active==direct_active then return end
@@ -124,6 +142,13 @@ local function set_direct(active)
     direct_active=active
     output_seq=send("direct_output",{value=active})
     poll=0
+end
+local function request_radio()
+    if tune_seq or selecting then return end
+    notice,untilTime="",0
+    tune_seq=send("tune_radio")
+    tune_deadline=clock+5
+    poll=.25
 end
 local function reset()
     stack={}
@@ -137,11 +162,16 @@ local function list(title,rows)
     view={kind="list",title=title,rows=rows,sel=1}
 end
 local function list_start(v)
-    return math.max(1,math.min(v.sel-2,#v.rows-5))
+    return math.max(1,math.min(v.sel-3,#v.rows-6))
 end
 local function toggle()
     transport_id,transport_at="play",clock
-    send(if not direct_active and st.can_play==false and st.playing then "pause" else "toggle")
+    -- The radio may have started while this frame still shows a Play icon.
+    if not direct_active and st.can_play==false and st.playing then
+        send("pause")
+    else
+        send("toggle",if st.playing~=nil then {play=not st.playing} else nil)
+    end
     poll=.13
 end
 local function same_track(a,b)
@@ -149,6 +179,7 @@ local function same_track(a,b)
     return a.title==b.title and (not a.artist or not b.artist or a.artist==b.artist)
 end
 local function switch(cmd)
+    pending_seek=nil
     transport_id,transport_at=cmd,clock
     switching={seq=send(cmd),old=st,progress=st.progress or 0,untilTime=clock+3.3}
     poll=.10
@@ -165,12 +196,35 @@ vise.events.on("carbon:reply",function(p)
             system_language=p.language
             if language_mode=="auto" then language=system_language end
         end
+        local old=service
         if p.selected and table.find(services,p.selected) then service=p.selected
         elseif not table.find(services,service) then service=services[1] or "" end
+        if service~=old then
+            if old~="" then
+                local saved=remembered[service]
+                radio_volume=if saved then saved.level else 100
+                muted=if saved then saved.muted else false
+                previous_volume=if saved then saved.previous else 65
+            end
+            volume_kind,wake_until=nil,nil
+            theme=themes[service] or themes.spotify
+            ACC=theme.accent
+            st,at,last_track_at={},clock,-10
+            pending_seek,switching,output_seq=nil,nil,nil
+            notice,untilTime="",0
+        end
+        if p.direct~=nil and not output_seq then direct_active=p.direct end
+        if selecting then
+            selecting=nil
+            if p.selectionFailed then
+                say(L("Could not switch player","Не удалось сменить плеер"))
+            end
+        end
         if service~="" then
-            if not output_bound then
-                send_bindings()
-                send_volume()
+            -- A new native input worker starts without any saved shortcuts.
+            send_bindings()
+            if not output_bound or service~=old then
+                volume_seq=send("volume_read")
                 output_bound=true
             end
         end
@@ -178,6 +232,28 @@ vise.events.on("carbon:reply",function(p)
         return
     end
     if p.service~=service then return end
+    if p.volumeSample then
+        if type(p.seq)~="number" or p.seq<volume_seq then return end
+        volume_seq=p.seq
+        if type(p.clientVolume)~="number" then
+            volume_kind="waiting"
+            return
+        end
+        volume_kind=if p.nativeVolume then "app" else "mixer"
+        local level=math.clamp(math.floor(p.clientVolume+.5),0,100)
+        if level>0 then
+            radio_volume,previous_volume,muted=level,level,false
+        else
+            muted=true
+        end
+        remembered[service]={level=radio_volume,muted=muted,previous=previous_volume}
+        return
+    end
+    if p.startingRadio then
+        wake_until=clock+2.6
+        poll=.16
+        return
+    end
     if p.tuneRadio then
         if p.seq==tune_seq then tune_pending={next=clock,phase=1} end
         return
@@ -200,22 +276,27 @@ vise.events.on("carbon:reply",function(p)
             vise.log("Carbon VI: the game did not confirm the requested station")
         else
             direct_active=false
+            output_seq=nil
             poll=0
         end
         return
     end
     if p.outputDirect~=nil then
-        if p.seq==output_seq then
+        if output_seq and p.seq==output_seq then
+            output_seq=nil
             direct_active=p.outputDirect
             if p.msg then say(p.msg) end
         end
         return
     end
     if p.state then
+        if p.routed or not p.tuned or direct_active then wake_until=nil end
         local known=p.title and #p.title>0
         if not known and not switching and st.title and #st.title>0 and clock-last_track_at<2 then
             p.title,p.artist,p.cover=st.title,st.artist,st.cover
-            p.playing=if p.routed then true else st.playing
+            -- An active radio route does not imply that Spotify is playing.
+            p.playing=st.playing
+            p.shuffle,p.repeatMode=st.shuffle,st.repeatMode
             p.duration,p.progress=st.duration,st.progress
             if p.playing and (p.duration or 0)>0 then
                 p.progress=math.min(p.duration,(p.progress or 0)+(clock-at)*1000)
@@ -225,15 +306,21 @@ vise.events.on("carbon:reply",function(p)
             if not same_track(st,p) then title_at=clock end
         end
         if p.cover and p.cover~="" and p.cover~=st.cover then cover_at=clock end
-        local progress=p.progress or 0
         if p.timing==false then p.progress,p.duration=0,0 end
-        if switching and known and (not same_track(switching.old,p) or (switching.progress>1500 and progress+1200<switching.progress)) then
-            switching=nil
+        if switching and known then
+            local restarted=(p.duration or 0)>0 and p.progress~=nil and switching.progress>1500
+                and p.progress+1200<switching.progress
+            if not same_track(switching.old,p) or restarted then switching=nil end
+        end
+        if pending_seek and (not same_track(st,p) or (p.duration or 0)<=0
+            or math.abs((p.progress or 0)-pending_seek.value)<1500) then
+            pending_seek=nil
         end
         st,at=p,clock
         return
     end
     if switching and p.seq==switching.seq and p.ok==false then switching=nil end
+    if pending_seek and p.seq==pending_seek.seq and p.ok==false then pending_seek=nil end
     if p.msg then say(p.msg) end
 end)
 local PAD_MASK={DPAD_UP=1,DPAD_DOWN=2,DPAD_LEFT=4,DPAD_RIGHT=8,A=4096,B=8192}
@@ -299,7 +386,8 @@ local function characters(s)
     return result
 end
 local function position()
-    if switching or (st.duration or 0)<=0 then return 0 end
+    if selecting or switching or (st.duration or 0)<=0 then return 0 end
+    if pending_seek then return pending_seek.value end
     return math.min(st.duration or 0,(st.progress or 0)+(if st.playing then (clock-at)*1000 else 0))
 end
 local function shortcut_title(i)
@@ -329,6 +417,7 @@ local function binding_options(item)
     })
 end
 local function binding_choices(item)
+    view.hint=nil
     local rows={{title=L("Disabled","Отключено"),value=0}}
     for key=65,90 do table.insert(rows,{title=keyboard_label(key),value=key}) end
     for key=48,57 do table.insert(rows,{title=keyboard_label(key),value=key}) end
@@ -346,6 +435,7 @@ local function end_capture()
 end
 local capture_serial,capture_cooldown=0,0
 local function start_capture(item)
+    view.hint=nil
     capture_serial+=1
     view.capture={id=capture_serial,action=item.action,untilTime=clock+12}
     send("capture_binding",{id=capture_serial,device=1})
@@ -379,12 +469,34 @@ local function open_settings()
         {title="Русский",artist=if language_mode=="ru" then "Выбран" else "",op="ru"},
         {title=L("Shortcuts","Горячие клавиши"),op="shortcuts"},
         {title=L("Animations","Анимации"),artist=if animations then L("On","Включены") else L("Off","Выключены"),op="animations"},
-        {title=L("Allow Direct","Разрешить прямой режим"),op="directAllowed"},
+        {title=L("Allow Direct","Прямой режим"),op="directAllowed"},
     }
+    if #services>1 then
+        table.insert(rows,1,{title=L("Music service","Источник музыки"),op="services"})
+    end
     list(L("Settings","Настройки"),rows)
 end
 local function select_row(item)
     if not item then return end
+    if item.op=="services" then
+        local rows={}
+        for _,id in ipairs(services) do
+            table.insert(rows,{title=provider(id),op="chooseService",value=id})
+        end
+        list(L("Music service","Источник музыки"),rows)
+        view.sel=table.find(services,service) or 1
+        return
+    end
+    if item.op=="chooseService" then
+        reset()
+        if item.value~=service and not selecting then
+            cancel_tuning=tune_pending~=nil
+            tune_seq,tune_pending=nil,nil
+            selecting=clock+8
+            send("select_player",{value=item.value})
+        end
+        return
+    end
     if item.op=="animations" then
         animations=not animations
         if vise.storage then vise.storage.set("animations",if animations then "on" else "off") end
@@ -478,10 +590,12 @@ end
 local function input()
     if clock<capture_cooldown then return end
     if view.capture then
-        if vise.input.just_pressed("ESCAPE") then end_capture() end
+        -- The normal Back binding can be R, which must remain assignable.
+        if key_pressed("ESCAPE") or pad_pressed("B") then end_capture() end
         return
     end
     if back_pressed() then go_back() return end
+    if selecting then return end
     local left=directional("LEFT","DPAD_LEFT")
     local right=directional("RIGHT","DPAD_RIGHT")
     local up=directional("UP","DPAD_UP")
@@ -505,6 +619,7 @@ local fit_count = 0
 local display_glyphs={}
 for i,char in ipairs(characters("АБВГДЕЁЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯабвгдеёжзийклмнопрстуфхцчшщъыьэюя")) do
     local slot=0xA0+i
+    if slot==0xAD then slot=0xE3 end -- Avoid the soft hyphen for Cyrillic Л.
     display_glyphs[char]=string.char(0xC0+math.floor(slot/64),0x80+slot%64)
 end
 local function display_text(value)
@@ -527,12 +642,12 @@ local function fonts_for(H: number)
         return vise.ui.load_font(DIR.."carbon-phone.ttf",size)
     end
     F = {
-        title = load(0.042,true),
-        heading = load(0.039,true),
+        title = load(0.040,true),
+        heading = load(0.043,true),
         body = load(0.030),
         row = load(0.029),
         small = load(0.022),
-        smallb = load(0.023,true),
+        smallb = load(0.025,true),
     }
     fonts_h = H
     fonts_retry = clock + 2.0
@@ -609,6 +724,7 @@ local function smooth(t)
     return p*p*(3-2*p)
 end
 
+local title_cache={}
 local function display(X,Y,W,H)
     local f=fonts_for(H)
     local selected=focus_id()
@@ -617,7 +733,7 @@ local function display(X,Y,W,H)
         transition_view,transition_at,transition_depth=view,clock,#stack
     end
     local arrival=if animations then 1-smooth((clock-transition_at)/.20) else 0
-    X+=transition_direction*arrival*W*.035
+    if view.kind~="player" then X+=transition_direction*arrival*W*.035 end
 
     -- All lengths and input targets use the same normalized phone surface.
     local left,right=.078125,.921875
@@ -646,32 +762,39 @@ local function display(X,Y,W,H)
     local function chevron(x,y,rightwards,color)
         icon(if rightwards then "chevron-right" else "chevron-left",x,y,.050,color)
     end
-    local function gear(x,y,active)
-        icon("settings",x,y,.074,if active then ACC else WHITE)
-        if active then box(x-.022,y+.025,.044,.002,ACC,1) end
+    local function waveform(x,y)
+        for i,h in ipairs({.012,.024,.036,.020,.028}) do
+            local motion=if animations and st.playing then .84+.16*math.sin(8*clock+i*2) else 1
+            box(x+(i-1)*.017,y-h*motion/2,.009,h*motion,ACC,.005*W)
+        end
     end
-    local function draw_art(y)
-        local size=math.min(content,.438*H/W)
-        local x=(1-size)*.5
-        local image=if switching then nil else st.cover
-        local px,py=X+x*W,Y+y*H
-        local reveal=if animations then smooth((clock-cover_at)/.34) else 1
-        if not image or image=="" or not vise.ui.draw_image(image,px,py,size*W,size*W,1,1,1,.20+.80*reveal) then
-            box(x,y,size,size*W/H,SURFACE,8)
-            local d=size*W*.32
-            vise.ui.draw_image(DIR.."icon.png",px+(size*W-d)/2,py+(size*W-d)/2,d,d,1,1,1,1)
+    local style=if service=="yandex" then "yandex" else "spotify"
+    local function texture(name,x,y,w,h,opacity)
+        return vise.ui.draw_image(DIR.."glass-"..name..".png",X+x*W,Y+y*H,w*W,h*H,1,1,1,opacity or 1)
+    end
+    local function draw_art()
+        local x,y,size=60/512,116/1024,392/512
+        local image=if switching or selecting then nil else st.cover
+        local reveal=if animations then smooth((clock-cover_at)/.24) else 1
+        if not image or image=="" or not vise.ui.draw_image(image,X+x*W,Y+y*H,size*W,size*W,1,1,1,.32+.68*reveal) then
+            texture("disc-"..style,x,y,size,size/2)
         end
     end
     local function slider(x,y,w,value,active,fill)
         local v=math.clamp(value,0,1)
-        box(x,y,w,.0036,TRACK,2)
-        if v>0 then box(x,y,w*v,.0036,fill,2) end
-        dot(x+w*v,y+.0018,(if active then .024 else .018)*W,fill)
+        local height=if active then .010 else .006
+        box(x,y,w,height,TRACK,4)
+        if v>0 then box(x,y,w*v,height,fill,4) end
+        dot(x+w*v,y+height/2,(if active then .034 else .019)*W,if active then WHITE else fill)
     end
     local function track_title(x,y,song)
         local w=content*W
-        local t=display_text(song:gsub("[%c]"," "))
-        local overflow=vise.ui.measure_text(t,f.title)-w
+        if title_cache.song~=song or title_cache.font~=f.title then
+            local t=display_text(song:gsub("[%c]"," "))
+            title_cache={song=song,font=f.title,text=t,width=vise.ui.measure_text(t,f.title)}
+        end
+        local t=title_cache.text
+        local overflow=title_cache.width-w
         local travel=math.max(0,overflow)/(W*.17)
         local age=clock-title_at
         if animations and not switching and overflow>0 and age>.9 and age<1.6+travel then
@@ -685,90 +808,140 @@ local function display(X,Y,W,H)
     end
 
     if view.kind=="player" then
-        label(left,.037,"Carbon VI",WHITE,f.smallb,.56)
-        local subtitle=if st.state and not st.desktop then L("Open Spotify on the PC","Открой Spotify на ПК") else "Spotify"
-        label(left,.064,subtitle,GREY,f.small,.68)
-        gear(.895,.064,selected=="settings")
-        hotspot(.827,.026,.113,.067,open_settings,"settings")
-
-        if untilTime>clock then label(left,.102,notice,GREY,f.small,content) end
-        draw_art(.135)
-        local title=if switching then L("Changing track…","Смена трека…")
+        texture(style,0,0,1,1)
+        local duo=#services>1
+        if selected=="source" then box(left,.024,.606,.063,ACC,32) end
+        local head=if selected=="source" then INK else WHITE
+        if selected=="source" then
+            label(.126,.039,if service=="spotify" then L("To Yandex Music","Яндекс Музыка") else L("To Spotify","На Spotify"),head,f.smallb,.46)
+        else
+            waveform(.113,.056)
+            label(.214,.039,provider(),head,f.smallb,.386)
+        end
+        if duo then
+            chevron(.638,.056,true,head)
+            hotspot(left,.024,.606,.063,function()
+                select_row({op="chooseService",value=if service=="spotify" then "yandex" else "spotify"})
+            end,"source")
+        end
+        if selected=="settings" then dot(.859,.056,.125*W,ACC) end
+        icon("settings",.859,.056,.068,if selected=="settings" then INK else WHITE)
+        hotspot(.795,.024,.128,.063,open_settings,"settings")
+        draw_art()
+        if untilTime>clock then
+            box(left,.430,content,.060,SURFACE,24)
+            label(.5,.445,notice,WHITE,f.small,content-.04,1)
+        end
+        local title=if selecting then L("Switching player…","Смена плеера…")
+            elseif switching then L("Changing track…","Смена трека…")
             elseif st.title and #st.title>0 then st.title
             elseif st.routed then L("Syncing…","Синхронизация…")
             else L("No track","Нет трека")
-        local artist=if not switching and st.artist and #st.artist>0 then st.artist else provider()
-        track_title(left,.590,title)
-        label(left,.642,artist,GREY,f.body,content)
+        local artist=if st.state and not st.desktop then L("Open "..provider().." on the PC","Открой "..provider().." на ПК")
+            elseif selecting then L("Connecting…","Подключение…")
+            elseif not switching and st.artist and #st.artist>0 then st.artist else provider()
+        track_title(left,.512,title)
+        label(left,.563,artist,GREY,f.body,content)
 
         local pos=position()
-        local has_timing=not switching and (st.duration or 0)>0
-        local ratio=math.clamp(pos/math.max(1,st.duration or 0),0,1)
-        slider(left,.706,content,ratio,selected=="seek",WHITE)
+        local has_timing=not selecting and not switching and (st.duration or 0)>0
+        local ratio=if has_timing then math.clamp(pos/math.max(1,st.duration or 0),0,1) else 0
+        slider(left,.623,content,ratio,selected=="seek",if selected=="seek" then ACC else WHITE)
         local time_color=if selected=="seek" then ACC else GREY
-        label(left,.719,if has_timing then mmss(pos) else "-:--",time_color,f.small,.22)
-        label(right,.719,if has_timing then mmss(st.duration) else "-:--",time_color,f.small,.24,2)
-        hotspot(left,.682,content,.059,nil,"seek",function(dx)
+        label(left,.639,if has_timing then mmss(pos) else "-:--",time_color,f.small,.22)
+        label(right,.639,if has_timing then mmss(st.duration) else "-:--",time_color,f.small,.24,2)
+        local status=if selecting then ""
+            elseif tune_seq then L("Tuning…","Настройка…")
+            elseif (direct_active or st.routed) and (muted or radio_volume==0) then L("Muted","Без звука")
+            elseif direct_active then "Windows"
+            elseif st.routed then (if st.playing then L("On air","В эфире") else L("Ready","Готово"))
+            elseif st.cold and not st.playing and not wake_until then L("Press Play","Нажми Play")
+            elseif st.tuned then L("Connecting…","Подключение…")
+            elseif st.ready==false then L("Starting…","Запуск…")
+            else L("Select radio","Выбери радио")
+        label(.5,.639,status,ACC,f.small,.465,1)
+        hotspot(left,.606,content,.063,nil,"seek",function(dx)
             if not switching and (st.duration or 0)>0 and (direct_active or st.can_play~=false) then
-                send("seek",{value=math.floor(math.clamp(position()+dx*10000,0,st.duration))})
+                -- Repeated steps may arrive before the previous Windows timeline update.
+                local value=math.floor(math.clamp(position()+dx*10000,0,st.duration))
+                pending_seek={value=value,seq=send("seek",{value=value}),untilTime=clock+1.5}
             end
         end)
 
         for i,id in ipairs({"shuffle","prev","play","next","repeat"}) do
-            local x=.5+(i-3)*.188
-            local y=.800
+            local x=.5+(i-3)*.176
+            local y=758/1024
             local active=selected==id
             local pulse=if animations and transport_id==id then 1-smooth((clock-transport_at)/.22) else 0
             if id=="play" then
-                dot(x,y,(.192-pulse*.025)*W,ACC)
-                icon(if st.playing then "pause" else "play",x,y,.088-pulse*.010,BLACK)
+                local d=.176-pulse*.018
+                if active then
+                    dot(x,y,.205*W,ACC)
+                    dot(x,y,.195*W,INK)
+                end
+                texture("lens",x-d/2,y-d/4,d,d/2)
+                icon(if st.playing then "pause" else "play",x,y,.084-pulse*.010,INK)
             else
                 local mode_on=(id=="shuffle" and st.shuffle==true) or (id=="repeat" and (st.repeatMode or 0)>0)
                 local name=if id=="prev" then "skip-back" elseif id=="next" then "skip-forward"
                     elseif id=="repeat" and st.repeatMode==2 then "repeat-1" else id
-                icon(name,x,y,.078-pulse*.012,if active or mode_on then ACC else WHITE)
+                if active then dot(x,y,.132*W,ACC) end
+                icon(name,x,y,.076-pulse*.012,if active then INK elseif mode_on then ACC else WHITE)
                 if mode_on then dot(x,y+.031,.009*W,ACC) end
             end
-            if active then box(x-.019,y+.052,.038,.0025,ACC,1) end
             local function activate()
                 if id=="play" then toggle()
                 elseif id=="prev" or id=="next" then switch(id)
                 else playback_mode(id) end
             end
-            hotspot(x-.085,.750,.170,.103,activate,id)
+            hotspot(x-.085,.689,.170,.103,activate,id)
         end
 
-        if not direct_active then
+        do
             local vol=if muted then 0 else radio_volume
-            icon(if vol==0 then "volume-x" else "volume-2",.104,.901,.051,if selected=="volume" then ACC else GREY)
-            slider(.153,.899,.766,vol/100,selected=="volume",if selected=="volume" then ACC else WHITE)
-            label(.153,.869,L("Game volume","Громкость в игре"),if selected=="volume" then ACC else GREY,f.small,.57)
-            label(right,.869,tostring(vol).."%",GREY,f.small,.126,2)
-            hotspot(left,.857,content,.065,toggle_mute,"volume",function(dx) adjust_volume(radio_volume+5*dx) end)
+            local caption=if volume_kind=="app" then provider()
+                elseif volume_kind=="mixer" then L("App mixer","Микшер приложения")
+                elseif volume_kind=="waiting" then L("Waiting for player","Ожидание плеера")
+                elseif direct_active then L("Player volume","Громкость плеера")
+                else L("Game volume","Громкость в игре")
+            icon(if vol==0 then "volume-x" else "volume-2",.108,.865,.060,if selected=="volume" then ACC else GREY)
+            slider(.16,.880,.755,vol/100,selected=="volume",if selected=="volume" then ACC else WHITE)
+            label(.16,.842,caption,if selected=="volume" then ACC else GREY,f.small,.57)
+            label(right,.842,if volume_kind=="waiting" then "—" else tostring(vol).."%",WHITE,f.small,.15,2)
+            hotspot(left,.833,content,.065,toggle_mute,"volume",function(dx)
+                adjust_volume((if muted then 0 else radio_volume)+5*dx)
+            end)
         end
         local half=content/2
-        box(left,.932,content,.051,SURFACE,14)
+
         local function output_button(x,id,title,is_direct)
             local active=direct_active==is_direct
             local focused=selected==id
             local disabled=is_direct and not direct_allowed
-            if active then box(x+.004,.934,half-.008,.047,TRACK,12) end
-            local tint=if disabled then GREY elseif active then ACC else WHITE
-            label(x+half/2,.943,title,tint,f.smallb,half-.04,1)
-            if focused then box(x+half/2-.022,.976,.044,.002,WHITE,1) end
-            hotspot(x,.929,half,.058,function() set_direct(is_direct) end,id)
+            if focused then box(x+.004,.905,half-.008,.061,WHITE,.031*H) end
+            if active or focused then box(x+.010,.909,half-.020,.053,if active then (if focused then theme.tint else ACC) else INK,.027*H) end
+            local tint=if disabled then GREY elseif active and not focused then INK else WHITE
+            label(x+half/2,.919,title,tint,f.smallb,half-.035,1)
+            hotspot(x,.901,half,.070,function()
+                if not is_direct and not direct_active and not st.routed then
+                    request_radio()
+                else
+                    set_direct(is_direct)
+                end
+            end,id)
         end
         output_button(left,"radioOutput",L("Radio","Радио"),false)
         output_button(left+half,"directOutput",L("Direct","Напрямую"),true)
     else
+        texture("menu-"..style,0,0,1,1)
         local v=view
         local back_color=if selected=="back" then ACC else WHITE
         chevron(.094,.057,false,back_color)
         label(.128,.045,L("Back","Назад"),back_color,f.small,.30)
         hotspot(left,.023,.29,.066,go_back,"back")
+        waveform(.845,.057)
         label(left,.108,v.title,WHITE,f.heading,content)
         if v.hint then label(left,.168,v.hint,GREY,f.small,content) end
-        box(left,.201,content,.0015,DIVIDER,0)
 
         if v.capture then
             local pulse=if animations then .72+.28*math.sin(clock*4) else 1
@@ -778,28 +951,34 @@ local function display(X,Y,W,H)
             label(.5,.565,L("A–Z, 0–9 · Esc to cancel","A–Z, 0–9 · Esc — отмена"),GREY,f.small,.82,1)
         else
             local start=list_start(v)
-            for i=start,math.min(start+5,#v.rows) do
+            for i=start,math.min(start+6,#v.rows) do
                 local item=v.rows[i]
                 local y=.212+(i-start)*.101
                 local focused=selected=="list"..i
-                local description=item.artist or ""
+                local description=if item.op=="services" then provider() else item.artist or ""
                 local marker=if item.op=="animations" or item.op=="directAllowed" then "toggle"
+                    elseif item.op=="chooseService" then "service"
                     elseif item.op=="auto" or item.op=="ru" or item.op=="en" then "language" else nil
-                local chosen=marker=="language" and item.op==language_mode
-                if focused then box(left,y+.009,.005,.060,ACC,1) end
-                label(.102,y+(if description~="" then .008 else .025),item.title,if focused then ACC else WHITE,f.row,if marker then .66 else .77)
-                if description~="" then label(.102,y+.049,description,GREY,f.small,.69) end
+                local chosen=(marker=="language" and item.op==language_mode) or (marker=="service" and item.value==service)
+                box(left,y,content,.091,if focused then ACC else SHINE,W*.047)
+                box(left+.004,y+.002,content-.008,.087,if focused then theme.tint else GLASS,W*.045)
+                local tx=.120
+                if marker=="service" then
+                    dot(.156,y+.045,W*.045,themes[item.value].accent)
+                    tx=.208
+                end
+                label(tx,y+(if description~="" then .011 else .028),item.title,if focused then ACC else WHITE,f.row,if marker then .79-tx else .738)
+                if description~="" then label(tx,y+.050,description,GREY,f.small,.68) end
                 if marker=="toggle" then
                     local on=if item.op=="animations" then animations else direct_allowed
-                    box(.809,y+.025,.105,.026,if on then ACC else TRACK,14)
-                    dot(if on then .886 else .836,y+.038,20,if on then BLACK else WHITE)
+                    box(.782,y+.031,.108,.028,if on then ACC else TRACK,14)
+                    dot(if on then .862 else .810,y+.045,W*.042,if on then BLACK else WHITE)
                 elseif chosen then
-                    icon("check",.896,y+.037,.052,ACC)
-                elseif not marker and (item.op=="shortcuts" or item.op=="shortcut" or item.op=="manualBinding") then
-                    chevron(.901,y+.037,true,if focused then ACC else GREY)
+                    icon("check",.847,y+.045,.058,ACC)
+                elseif not marker and (item.op=="shortcuts" or item.op=="shortcut" or item.op=="manualBinding" or item.op=="services") then
+                    chevron(.853,y+.045,true,if focused then ACC else GREY)
                 end
-                box(.103,y+.088,.815,.0015,DIVIDER,0)
-                hotspot(left,y,content,.085,function() v.sel=i select_row(item) end,"list"..i,nil,i)
+                hotspot(left,y,content,.091,function() v.sel=i select_row(item) end,"list"..i,nil,i)
             end
         end
     end
@@ -916,6 +1095,7 @@ local function openApp(source, is_native_page)
     target_view=view
     vise.log("Carbon VI: player opened via "..source)
     reset()
+    if clock-last_track_at>3 then st={} end
     suppress=clock+.2
     send("hello")
     poll=0
@@ -934,8 +1114,10 @@ local function gameKeys(n)
 end
 closeApp=function()
     end_capture()
+    pending_seek=nil
     visible=false
     sync_input(false)
+    if service~="" then send_bindings() end
     claim(false)
     gameKeys(0)
     home_inputs(true)
@@ -945,18 +1127,24 @@ closeApp=function()
     target_view=nil
 end
 local open_until=nil
-vise.events.on("carbon:shortcut",function(p)
-    if service=="" or visible or type(p)~="table" then return end
-    local action=p.action
+local shortcut_sources={}
+local function run_shortcut(action,source)
+    if service=="" or visible or selecting then return end
     if not bindings[action] or bindings[action]==0 then return end
+    if action==8 and not direct_allowed then return end
+    -- Native events can arrive one frame before or after the VISE keyboard edge.
+    local previous=shortcut_sources[action]
+    if previous and previous.source~=source and clock-previous.at<.15 then
+        shortcut_sources[action]=nil
+        return
+    end
+    shortcut_sources[action]={source=source,at=clock}
     if action==2 and tile then
         open_until=clock+2.4
         local phone=vise.gameui and vise.gameui.phone
         if phone and phone.is_open and not phone.is_open() then send("open_phone") end
     elseif action==3 then
-        cancel_tuning=tune_pending~=nil
-        tune_pending=nil
-        tune_seq=send("tune_radio")
+        request_radio()
     elseif action==4 then
         -- State polling is paused while the phone is closed. Let Windows toggle the live session.
         send("toggle")
@@ -964,15 +1152,45 @@ vise.events.on("carbon:shortcut",function(p)
         switch("prev")
     elseif action==6 then
         switch("next")
-    elseif action==7 and not direct_active then
+    elseif action==7 then
         toggle_mute()
     elseif action==8 then
         set_direct(not direct_active)
     end
+end
+vise.events.on("carbon:shortcut",function(p)
+    if type(p)~="table" or not p.action then return end
+    if p.key and p.key~=bindings[p.action] then return end
+    run_shortcut(p.action,"native")
 end)
 vise.on_tick(function(dt)
     clock+=dt
+    if selecting and clock>=selecting then
+        selecting=nil
+        say(L("Check the desktop player","Проверь плеер на ПК"))
+        send("hello")
+    end
+    if wake_until and clock>=wake_until then
+        wake_until=nil
+        if not direct_active and not st.routed then
+            say(L("Start the track on your PC","Запусти трек на ПК"))
+        end
+    end
+    if pending_seek and clock>=pending_seek.untilTime then pending_seek=nil end
     GameUI.update()
+    if not visible and service~="" and not open_until then
+        for action=2,8 do
+            local key=bindings[action]
+            if key~=0 and vise.input.just_pressed(key) then
+                run_shortcut(action,"vise")
+            end
+        end
+    end
+    if tune_seq and clock>=tune_deadline then
+        cancel_tuning=tune_pending~=nil
+        tune_seq,tune_pending=nil,nil
+        say(L("Select Carbon VI on the radio","Выбери Carbon VI в радио"))
+    end
     if cancel_tuning then
         send("station_step",{phase=2})
         cancel_tuning=false
@@ -1056,9 +1274,9 @@ vise.on_tick(function(dt)
         keys_native.edges={}
         if switching and clock>switching.untilTime then switching=nil end
         poll-=dt
-        if poll<=0 then
+        if poll<=0 and not view.capture and not selecting then
             if service=="" then send("hello") else send("state") end
-            poll=if switching then .22 else .60
+            poll=if switching or wake_until then .22 elseif view.kind=="player" then .55 else 1.4
         end
     end
     sync_input(visible and glass_at~=nil and clock-glass_at<.45)
