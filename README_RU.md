@@ -74,11 +74,6 @@ Carbon VI добавляет управление Spotify и Яндекс Муз
 - Telegram, основной способ связи — [@kertadz](https://t.me/kertadz)
 - [GitHub Issues](https://github.com/Kertadz/Carbon-VI/issues)
 
-## Участники проекта
-
-- [Kertadz](https://github.com/Kertadz) — автор и сопровождающий проекта.
-- [OpenAI Codex](https://openai.com/codex/) — разработка, тестирование и документация.
-
 ## Лицензия и статус проекта
 
 Carbon VI — независимый фанатский проект под лицензией [MIT](LICENSE). Сведения о компонентах проекта находятся в [уведомлении о радио](radio/NOTICE.md) и [лицензиях сторонних компонентов](licenses). Carbon VI не связан со Spotify, Яндексом, Rockstar Games или Take-Two Interactive.

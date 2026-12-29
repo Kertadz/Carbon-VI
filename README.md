@@ -76,11 +76,6 @@ Have a question, found a bug or want to suggest a feature?
 - Telegram, preferred contact — [@kertadz](https://t.me/kertadz)
 - [GitHub Issues](https://github.com/Kertadz/Carbon-VI/issues)
 
-## Contributors
-
-- [Kertadz](https://github.com/Kertadz) — project author and maintainer.
-- [OpenAI Codex](https://openai.com/codex/) — implementation, testing, and documentation.
-
 ## License & Disclaimer
 
 Carbon VI is an independent fan project under the [MIT License](LICENSE). See the [radio attribution](radio/NOTICE.md) and [third-party licenses](licenses) for bundled components. Carbon VI has no affiliation with Spotify, Yandex, Rockstar Games, or Take-Two Interactive.
