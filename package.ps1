@@ -17,22 +17,25 @@ $staging=Join-Path $env:CARGO_TARGET_DIR ('radio-packages-'+[guid]::NewGuid().To
 $release=Join-Path $env:CARGO_TARGET_DIR 'release'
 New-Item -ItemType Directory -Force $Artifacts | Out-Null
 
-cargo build --manifest-path radio/asi/Cargo.toml --locked --release --lib --features light
-if ($LASTEXITCODE) { throw 'Light build failed' }
-$lightStage = Join-Path $staging 'light'
-$lightData = Join-Path $lightStage 'CarbonVI-Light'
-New-Item -ItemType Directory -Force (Join-Path $lightData 'radio') | Out-Null
-Copy-Item -LiteralPath (Join-Path $release 'carbon_radio.dll') -Destination (Join-Path $lightStage 'CarbonVI-Light.asi')
-Copy-Item -LiteralPath 'docs/INSTALL-LIGHT.md','LICENSE' -Destination $lightData
-New-Item -ItemType Directory -Force (Join-Path $lightData 'licenses') | Out-Null
-Copy-Item -LiteralPath 'licenses/Radio-dependencies.txt','licenses/windows-sys-MIT.txt','licenses/LimPack.txt','licenses/c4k3ss.txt' -Destination (Join-Path $lightData 'licenses')
-Copy-Item -LiteralPath 'radio/NOTICE.md','radio/LICENSE' -Destination (Join-Path $lightData 'radio')
-$lightName = "Carbon-VI-v$version-Windows-x64-Light.zip"
-$lightZip = Join-Path $Artifacts $lightName
-Compress-Archive -Path "$lightStage/*" -DestinationPath $lightZip -Force
-$lightHash = (Get-FileHash -LiteralPath $lightZip -Algorithm SHA256).Hash.ToLowerInvariant()
-$lightChecksum = "$lightHash  $lightName"
-$lightChecksum | Set-Content -LiteralPath "$lightZip.sha256" -Encoding ascii
+$lightChecksum = foreach ($lightService in "Spotify", "Yandex") {
+    $lightFeatures = if ($lightService -eq "Yandex") { "light,yandex-only" } else { "light" }
+    cargo build --manifest-path radio/asi/Cargo.toml --locked --release --lib --features $lightFeatures | Out-Host
+    if ($LASTEXITCODE) { throw "Light $lightService build failed" }
+    $lightStage = Join-Path $staging "light-$lightService"
+    $lightData = Join-Path $lightStage 'CarbonVI-Light'
+    New-Item -ItemType Directory -Force (Join-Path $lightData 'radio') | Out-Null
+    Copy-Item -LiteralPath (Join-Path $release 'carbon_radio.dll') -Destination (Join-Path $lightStage 'CarbonVI-Light.asi')
+    Copy-Item -LiteralPath 'docs/INSTALL-LIGHT.md','LICENSE' -Destination $lightData
+    New-Item -ItemType Directory -Force (Join-Path $lightData 'licenses') | Out-Null
+    Copy-Item -LiteralPath 'licenses/Radio-dependencies.txt','licenses/windows-sys-MIT.txt','licenses/LimPack.txt','licenses/c4k3ss.txt' -Destination (Join-Path $lightData 'licenses')
+    Copy-Item -LiteralPath 'radio/NOTICE.md','radio/LICENSE' -Destination (Join-Path $lightData 'radio')
+    $lightName = if ($lightService -eq "Yandex") { "Carbon-VI-v$version-Windows-x64-Light-Yandex.zip" } else { "Carbon-VI-v$version-Windows-x64-Light.zip" }
+    $lightZip = Join-Path $Artifacts $lightName
+    Compress-Archive -Path "$lightStage/*" -DestinationPath $lightZip -Force
+    $lightHash = (Get-FileHash -LiteralPath $lightZip -Algorithm SHA256).Hash.ToLowerInvariant()
+    "$lightHash  $lightName" | Set-Content -LiteralPath "$lightZip.sha256" -Encoding ascii
+    "$lightHash  $lightName"
+}
 if ($LightOnly) { return }
 
 if ($ViseBundle) {

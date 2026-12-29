@@ -11,7 +11,7 @@ const DUO: bool = !cfg!(any(feature = "light", feature = "spotify-only", feature
 fn initial_player(saved: &str) -> Player {
     if DUO {
         Player::parse(saved).unwrap_or_default()
-    } else if cfg!(feature = "yandex-only") && !cfg!(feature = "light") {
+    } else if cfg!(feature = "yandex-only") {
         Player::Yandex
     } else {
         Player::Spotify
@@ -131,9 +131,10 @@ mod tests {
     use super::*;
     #[test]
     fn edition_selects_only_supported_players() {
-        if cfg!(feature = "yandex-only") && !cfg!(feature = "light") {
+        if cfg!(feature = "yandex-only") {
             assert_eq!(initial_player("spotify"), Player::Yandex);
             assert!(initial_player("").executable("Яндекс Музыка.exe"));
+            assert!(!initial_player("").executable("Spotify.exe"));
         } else {
             assert_eq!(initial_player(""), Player::Spotify);
             assert_eq!(initial_player("yandex"), if DUO { Player::Yandex } else { Player::Spotify });
