@@ -44,6 +44,57 @@ fn duo_switches_player_and_ignores_old_windows_snapshots() {
 }
 
 #[test]
+fn classic_without_native_phone_stays_hidden_until_f8_and_recovers() {
+    let lua=Lua::new();
+    lua.load(include_str!("harness.luau")).exec().unwrap();
+    lua.load(r#"
+        vise.ui.glass_begin=nil
+        vise.gameui.phone.is_open=function()return false end
+        vise.gameui.phone.screen_rect=function()return nil end
+        vise.gameui.status=function()
+            return "pictures=ready; phone=unavailable (verified 13 of 14); phone_app_events=not_supported; phone_grid_v1=not_supported"
+        end
+        local p=require("game_ui").phone
+        local add=p.app
+        attempts=0
+        p.app=function(o) attempts+=1 return add(o) end
+        labels={}
+        vise.ui.draw_text_px=function(x,y,t,size,r,g,b,a,weight,align)
+            assert(size>=6 and size<=128)
+            labels[t]=true
+            return true
+        end
+        vise.ui.measure_text_px=function(t,size) return #t*size*.35,size end
+        vise.storage.set("shortcutKey2","75")
+    "#).exec().unwrap();
+    lua.load(include_str!("../scripts/carbon_vi.luau")).exec().unwrap();
+    lua.load(r#"
+        tick(.1)
+        reply({services={"spotify","yandex"},selected="spotify",language="ru"})
+        tick(12)
+        assert(attempts==0 and not tile and not labels["Carbon VI"] and not labels.F8 and not input_lease)
+        assert(next(labels)==nil)
+        press("F8")
+        tick(.25)
+        assert(input_lease and labels["Радио"] and not labels.F8)
+        press("F8")
+        tick(.2)
+        assert(not input_lease and not labels.F8)
+        shortcut(2,75)
+        tick(.4)
+        assert(input_lease)
+        press("BACKSPACE")
+        vise.gameui.status=function()return "phone=ready; phone_app_events=ready" end
+        tick(6)
+        assert(tile and attempts==1)
+        labels={}
+        tick(.3)
+        assert(not labels.F8)
+        unload()
+    "#).exec().unwrap();
+}
+
+#[test]
 fn single_yandex_edition_uses_yandex_for_shortcuts_and_has_no_switcher() {
     let lua = Lua::new();
     lua.load(include_str!("harness.luau")).exec().unwrap();
@@ -277,7 +328,7 @@ fn keeps_the_active_phone_surface_until_its_views_go_stale() {
 }
 
 #[test]
-fn stock_vise_does_not_show_a_tile_or_overlay() {
+fn no_phone_surface_does_not_show_a_tile_or_overlay() {
     let lua = Lua::new();
     lua.load(include_str!("harness.luau")).exec().unwrap();
     lua.load("vise.ui.glass_begin=nil").exec().unwrap();
@@ -313,7 +364,8 @@ fn player_status_and_language_follow_windows_with_manual_override() {
         shot("auto_russian")
         assert(not shots.auto_russian:find("Open Spotify",1,true))
         press("UP") press("UP") press("ENTER")
-        press("DOWN") press("ENTER")
+        for _=1,6 do press("DOWN") end
+        press("ENTER") press("DOWN") press("ENTER")
         assert(vise.storage.get("language")=="en")
         reply({services={"spotify"},selected="spotify",language="ru"})
         press("BACKSPACE")
@@ -491,17 +543,17 @@ fn keyboard_and_pad_reach_player_controls() {
         press(nil,"DPAD_DOWN") press(nil,"DPAD_DOWN")
         press(nil,"DPAD_LEFT")
         assert(volume_command().value==95)
-        assert(vise.storage.get("volume")=="95")
+        assert(vise.storage.get("spotify_volume")=="95")
         press(nil,"A")
         assert(volume_command().value==0)
-        assert(vise.storage.get("volume")=="95" and vise.storage.get("radioMuted")=="on")
+        assert(vise.storage.get("spotify_volume")=="95" and vise.storage.get("spotify_radioMuted")=="on")
         shot("muted")
         assert(shots.muted:find("0%",1,true))
         press(nil,"A")
-        assert(volume_command().value==95 and vise.storage.get("radioMuted")=="off")
+        assert(volume_command().value==95 and vise.storage.get("spotify_radioMuted")=="off")
         reply({volumeSample=true,service="spotify",clientVolume=20,clientVolumeStep=10})
         press(nil,"DPAD_LEFT")
-        assert(volume_command().value==90 and vise.storage.get("volume")=="90")
+        assert(volume_command().value==90 and vise.storage.get("spotify_volume")=="90")
         assert(volume_command("spotify_volume")==nil)
         shot("game_volume")
         assert(shots.game_volume:find("Game volume",1,true))
@@ -768,7 +820,7 @@ fn controller_back_keeps_phone_open_and_animations_can_be_disabled() {
         press(nil,"A")
         for i=1,4 do press(nil,"DPAD_DOWN") end
         press(nil,"A")
-        assert(vise.storage.get("animations")=="off")
+        assert(vise.storage.get("spotify_animations")=="off")
         local before=glass_frames
         press(nil,"B")
         tick(.016)
@@ -806,6 +858,84 @@ fn duo_radio_button_retries_tuning_and_keeps_direct_off() {
         shot("radio")
         assert(shots.radio:find("On air",1,true))
         for _,cmd in ipairs(history) do assert(cmd.cmd~="direct_output") end
+    "#);
+}
+
+#[test]
+fn glass_themes_history_and_favorite_follow_current_player() {
+    run_player_test(r#"
+        reply({state=true, service="spotify", title="First", artist="Band", playing=true, tint={210,120,33}})
+        reply({state=true, service="spotify", title="Second", artist="Band", playing=true})
+        press("UP") press("UP") press("ENTER")
+        press("ENTER") press("DOWN") press("ENTER")
+        shot("history")
+        assert(shots.history:find("First",1,true) and shots.history:find("Second",1,true))
+        press("BACKSPACE") press("UP") press("ENTER")
+        assert(last.cmd=="favorite" and last.title=="Second" and last.service=="spotify")
+        reply({service="spotify",favoriteResult=true,ok=false})
+        shot("unsupported")
+        assert(shots.unsupported:find("Favorite unavailable",1,true))
+        press("UP") press("UP") press("ENTER")
+        press("DOWN") press("DOWN") press("ENTER")
+        press("DOWN") press("ENTER")
+        assert(vise.storage.get("spotify_theme")=="AMOLED")
+        shot("black")
+        assert(not shots.black:find("glass-spotify.png",1,true))
+        reply({services={"spotify","yandex"},selected="yandex"})
+        shot("other")
+        assert(shots.other:find("glass-yandex.png",1,true))
+        reply({services={"spotify","yandex"},selected="spotify"})
+        shot("returned")
+        assert(not shots.returned:find("glass-spotify.png",1,true))
+    "#);
+}
+
+#[test]
+fn sleep_timer_fires_once_with_closed_phone_and_autoplay_is_per_service() {
+    run_player_test(r#"
+        press("UP") press("UP") press("ENTER")
+        press("DOWN") press("ENTER") press("ENTER")
+        assert(vise.storage.get("spotify_autoplay")=="off")
+        assert(last.cmd=="preferences" and last.autoplay==2)
+        press("DOWN") press("ENTER") press("DOWN") press("ENTER")
+        press("BACKSPACE")
+        skip_render=true
+        local function pauses()
+            local count=0
+            for _,p in ipairs(history) do
+                if p.cmd=="pause" and p.service=="spotify" then count+=1 end
+            end
+            return count
+        end
+        tick(899)
+        assert(pauses()==0)
+        tick(2)
+        assert(pauses()==1)
+        tick(12)
+        assert(pauses()==1)
+    "#);
+}
+
+#[test]
+fn automatic_detection_respects_manual_selection() {
+    run_player_test(r#"
+        local both={"spotify","yandex"}
+        reply({services=both,selected="spotify"})
+        reply({service="spotify",detected="yandex"})
+        assert(last.cmd~="select_player")
+        press("UP") press("UP") press("RIGHT") press("ENTER")
+        press("DOWN") press("DOWN") press("ENTER") press("DOWN") press("DOWN") press("ENTER")
+        assert(vise.storage.get("follow")=="on")
+        press("BACKSPACE") press("BACKSPACE")
+        reply({service="spotify",detected="yandex"})
+        assert(last.cmd=="select_player" and last.value=="yandex")
+        reply({services=both,selected="yandex"})
+        tick(.3)
+        press("UP") press("UP") press("ENTER")
+        assert(last.cmd=="select_player" and last.value=="spotify")
+        reply({services=both,selected="spotify"})
+        reply({service="spotify",detected="yandex"})
+        assert(last.cmd~="select_player")
     "#);
 }
 
@@ -899,4 +1029,102 @@ fn cover_refresh_without_a_title_change_and_timeout_on_missing_response() {
         press("ENTER")
         assert(last.seq>seq and last.cmd=="tune_radio")
     "#);
+}
+
+#[test]
+fn official_vise_uses_calibrated_phone_and_releases_input() {
+    let lua=Lua::new();
+    lua.load(include_str!("harness.luau")).exec().unwrap();
+    lua.load(r#"
+        vise.ui.glass_begin=nil
+        vise.ui.glass_debug=nil
+        vise.ui.glass_end=nil
+        local p=vise.gameui.phone
+        opened=true
+        p.is_open=function()return opened end
+        p.screen_rect=function()return .60,.20,.20,.60 end
+        p.overlay_set=function(id,on) assert(id==5) claimed=on end
+        p.screen_state=function()return {overlay_token=5} end
+        p.set_inputs=nil
+        vise.ui.push_clip_rect=function(x,y,w,h)
+            if not clip then clip={x,y,w,h} end
+        end
+    "#).exec().unwrap();
+    lua.load(include_str!("../scripts/carbon_vi.luau")).exec().unwrap();
+    lua.load(r#"
+        tick(.1)
+        reply({services={"spotify","yandex"},selected="spotify"})
+        tick(1.6)
+        assert(tile and tile.label=="Carbon VI" and not clip)
+        tile.on_open()
+        tick(.4)
+        shot("official")
+        assert(clip[1]==1152 and clip[2]==216 and clip[3]==384 and clip[4]==648)
+        assert(shots.official:find("Spotify",1,true))
+        assert(claimed and input_lease and not glass_frames)
+        press("RIGHT") press("ENTER")
+        assert(last.cmd=="next")
+        opened=false
+        tick(.1)
+        assert(not input_lease and not claimed)
+        unload()
+    "#).exec().unwrap();
+}
+
+#[test]
+fn official_vise_f8_works_even_when_suspect_has_no_phone_events() {
+    let lua=Lua::new();
+    lua.load(include_str!("harness.luau")).exec().unwrap();
+    lua.load(r#"
+        vise.ui.glass_begin=nil
+        vise.gameui.phone.screen_rect=function()return nil end
+        vise.gameui.phone.is_open=function()return false end
+        vise.gameui.phone.selected_app=function()return false end
+        require("game_ui").phone.app=function()return nil,"not_supported" end
+    "#).exec().unwrap();
+    lua.load(include_str!("../scripts/carbon_vi.luau")).exec().unwrap();
+    lua.load(r#"
+        tick(.1)
+        reply({services={"spotify","yandex"},selected="yandex"})
+        tick(1.6)
+        assert(not tile and not input_lease)
+        press("F8")
+        tick(2)
+        shot("standalone")
+        assert(shots.standalone:find("Yandex Music",1,true))
+        assert(input_lease)
+        press("F8")
+        assert(not input_lease)
+        unload()
+    "#).exec().unwrap();
+}
+
+#[test]
+fn selectable_icon_works_without_app_poll() {
+    let lua=Lua::new();
+    lua.load(include_str!("harness.luau")).exec().unwrap();
+    lua.load(r#"
+        vise.ui.glass_begin=nil
+        vise.gameui.phone.screen_rect=function()return .6,.1,.2,.6 end
+        vise.gameui.phone.selected_app=function()return {id=5} end
+        local p=require("game_ui").phone
+        local register=p.app
+        p.app=function(o)
+            if o.on_open then return nil,"not_supported" end
+            return register(o)
+        end
+    "#).exec().unwrap();
+    lua.load(include_str!("../scripts/carbon_vi.luau")).exec().unwrap();
+    lua.load(r#"
+        tick(.1)
+        reply({services={"spotify"},selected="spotify"})
+        tick(1.6)
+        assert(tile and not tile.on_open)
+        press("ENTER")
+        tick(.35)
+        assert(input_lease)
+        press("BACKSPACE")
+        assert(not input_lease)
+        unload()
+    "#).exec().unwrap();
 }

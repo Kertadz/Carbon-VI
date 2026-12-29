@@ -2,10 +2,19 @@
 local GameUI = require("game_ui")
 local DIR = "carbon_vi/"
 local visible, clock, poll = false,0,0
+local glass_supported=type(vise.ui.glass_begin)=="function" and
+    type(vise.ui.glass_end)=="function" and type(vise.ui.glass_debug)=="function"
+local phone_api=vise.gameui and vise.gameui.phone
+local stock_screen=not glass_supported and phone_api and type(phone_api.screen_rect)=="function"
+    and type(vise.ui.viewport_size)=="function"
+local standalone=false
+local phone_unavailable=false
+local pixel_fonts=stock_screen and type(vise.ui.draw_text_px)=="function" and type(vise.ui.measure_text_px)=="function"
 -- Phone Glass samples the overlay target as linear color in the phone
 -- material. Convert sRGB design colors before submitting them to VISE.
 local function linear(channel)
     local value=channel/255
+    if stock_screen then return value end
     return if value<=.04045 then value/12.92 else ((value+.055)/1.055)^2.4
 end
 local function color(r,g,b)
@@ -58,6 +67,50 @@ end
 local output_bound=false
 local volume_seq,volume_kind,wake_until=0,nil,nil
 local remembered={}
+local function pref(key,default)
+    local value=vise.storage and vise.storage.get(key)
+    return if value and value~="" then value else default
+end
+local function remember(key,value)
+    if vise.storage then vise.storage.set(key,value) end
+end
+local function setting(name,default)
+    return pref(service.."_"..name,default)
+end
+local function save(name,value)
+    remember(service.."_"..name,value)
+end
+local appearance="Glass"
+local palette=nil
+local autoplay=true
+local follow=pref("follow","off")=="on"
+local detect_at,manual_until=0,0
+local sleep_at=nil
+local recent={}
+local function record_track(p)
+    if not p.playing or not p.title or p.title=="" then return end
+    local artist=p.artist or ""
+    if #p.title+#artist>1024 then return end
+    for i,entry in ipairs(recent) do
+        if entry.title==p.title and entry.artist==artist then
+            if i==1 then return end
+            table.remove(recent,i)
+            break
+        end
+    end
+    table.insert(recent,1,{title=p.title,artist=artist,op="recent"})
+    recent[16]=nil
+end
+local function load_preferences()
+    autoplay=setting("autoplay","on")=="on"
+    appearance=setting("theme","Glass")
+    direct_allowed=setting("directMode",pref("directMode","on"))~="off"
+    animations=setting("animations",pref("animations","on"))~="off"
+    palette=nil
+    recent=remembered[service.."_tracks"] or {}
+    remembered[service.."_tracks"]=recent
+end
+
 local tune_seq,tune_pending,tune_deadline=nil,nil,0
 local cancel_tuning=false
 local function L(en,ru)
@@ -80,11 +133,11 @@ end
 local page_focus=nil
 local EN_MESSAGES={
     ["Выберите радио Carbon VI"]="Select Carbon VI on the radio",
-    ["Включите Carbon VI в VODKA"]="Enable Carbon VI in VODKA",
+    ["Включите мод Carbon VI"]="Enable the Carbon VI mod",
     ["Радио ещё не готово"]="Radio is starting",
     ["Ожидание звука радио"]="Waiting for radio audio",
     ["Выберите Carbon VI в колесе радио"]="Select Carbon VI in the radio wheel",
-    ["Обновите Carbon VI в VODKA"]="Update Carbon VI in VODKA",
+    ["Обновите мод Carbon VI"]="Update the Carbon VI mod",
     ["Запустите плеер на ПК"]="Open the desktop player",
     ["Плеер занят"]="Player busy",
     ["Команда недоступна"]="Control unavailable",
@@ -102,7 +155,13 @@ local function send(cmd,extra)
     vise.events.emit("carbon:cmd",p)
     return serial
 end
+local function sync_preferences()
+    send("preferences",{screen=stock_screen==true,autoplay=(if pref("spotify_autoplay","on")=="on" then 1 else 0)
+        +(if pref("yandex_autoplay","on")=="on" then 2 else 0)})
+end
 local function send_volume()
+    save("volume",tostring(radio_volume))
+    save("radioMuted",if muted then "on" else "off")
     volume_seq=send("volume",{value=if muted then 0 else radio_volume})
     remembered[service]={level=radio_volume,muted=muted,previous=previous_volume}
 end
@@ -110,16 +169,13 @@ local function adjust_volume(value)
     if radio_volume>0 then previous_volume=radio_volume end
     radio_volume=math.clamp(value,0,100)
     muted=false
-    if vise.storage then
-        vise.storage.set("volume",tostring(radio_volume))
-        vise.storage.set("radioMuted","off")
-    end
+
     send_volume()
 end
 local function toggle_mute()
     if radio_volume==0 then adjust_volume(previous_volume) return end
     muted=not muted
-    if vise.storage then vise.storage.set("radioMuted",if muted then "on" else "off") end
+
     send_volume()
 end
 local function send_bindings()
@@ -189,6 +245,15 @@ local function playback_mode(cmd)
     send(cmd)
     poll=.12
 end
+local function choose_service(id,manual)
+    if manual then manual_until=clock+30 detect_at=manual_until end
+    if id==service or selecting or not table.find(services,id) then return end
+    reset()
+    cancel_tuning=tune_pending~=nil
+    tune_seq,tune_pending=nil,nil
+    selecting=clock+8
+    send("select_player",{value=id})
+end
 vise.events.on("carbon:reply",function(p)
     if p.services then
         services=p.services
@@ -200,12 +265,13 @@ vise.events.on("carbon:reply",function(p)
         if p.selected and table.find(services,p.selected) then service=p.selected
         elseif not table.find(services,service) then service=services[1] or "" end
         if service~=old then
-            if old~="" then
-                local saved=remembered[service]
-                radio_volume=if saved then saved.level else 100
-                muted=if saved then saved.muted else false
-                previous_volume=if saved then saved.previous else 65
-            end
+            load_preferences()
+            local saved=remembered[service]
+            local old_level=if old=="" then radio_volume else 100
+            radio_volume=if saved then saved.level else math.clamp(tonumber(setting("volume","")) or old_level,0,100)
+            muted=if saved then saved.muted else setting("radioMuted",if old=="" and muted then "on" else "off")=="on"
+            previous_volume=if saved then saved.previous else (if radio_volume>0 then radio_volume else 65)
+            tune_seq,tune_pending=nil,nil
             volume_kind,wake_until=nil,nil
             theme=themes[service] or themes.spotify
             ACC=theme.accent
@@ -221,6 +287,8 @@ vise.events.on("carbon:reply",function(p)
             end
         end
         if service~="" then
+            if direct_active and not direct_allowed then set_direct(false) end
+            sync_preferences()
             -- A new native input worker starts without any saved shortcuts.
             send_bindings()
             if not output_bound or service~=old then
@@ -232,6 +300,16 @@ vise.events.on("carbon:reply",function(p)
         return
     end
     if p.service~=service then return end
+    if p.recent then record_track(p) return end
+    if p.detected then
+        if follow and clock>=manual_until and not selecting and not tune_seq and not output_seq and not switching
+            and view.kind=="player" and #services>1 then choose_service(p.detected,false) end
+        return
+    end
+    if p.favoriteResult then
+        say(if p.ok then L("Sent to favorites","Запрос отправлен") else L("Favorite unavailable","Избранное недоступно"))
+        return
+    end
     if p.volumeSample then
         if type(p.seq)~="number" or p.seq<volume_seq then return end
         volume_seq=p.seq
@@ -303,8 +381,14 @@ vise.events.on("carbon:reply",function(p)
             end
         elseif known then
             last_track_at=clock
-            if not same_track(st,p) then title_at=clock end
+            record_track(p)
+            if not same_track(st,p) then title_at=clock palette=nil end
+            if p.tint and #p.tint==3 then
+                local c=color(p.tint[1],p.tint[2],p.tint[3])
+                palette={c[1],c[2],c[3],.22}
+            end
         end
+        if not known and (not p.title or p.title=="") then palette=nil end
         if p.cover and p.cover~="" and p.cover~=st.cover then cover_at=clock end
         if p.timing==false then p.progress,p.duration=0,0 end
         if switching and known then
@@ -464,12 +548,13 @@ vise.events.on("carbon:binding",function(p)
 end)
 local function open_settings()
     local rows={
-        {title=L("System language","Язык системы"),artist=if language_mode=="auto" then L("Active","Выбран") else "",op="auto"},
-        {title="English",artist=if language_mode=="en" then "Active" else "",op="en"},
-        {title="Русский",artist=if language_mode=="ru" then "Выбран" else "",op="ru"},
+        {title=L("My music","Моя музыка"),artist=L("Favorites and history","Избранное и история"),op="library"},
+        {title=L("Playback","Воспроизведение"),artist=provider(),op="playback"},
+        {title=L("Appearance","Оформление"),artist=appearance,op="appearance"},
         {title=L("Shortcuts","Горячие клавиши"),op="shortcuts"},
         {title=L("Animations","Анимации"),artist=if animations then L("On","Включены") else L("Off","Выключены"),op="animations"},
         {title=L("Allow Direct","Прямой режим"),op="directAllowed"},
+        {title=L("Language","Язык"),artist=if language_mode=="auto" then L("System language","Язык системы") elseif language_mode=="en" then "English" else "Русский",op="language"},
     }
     if #services>1 then
         table.insert(rows,1,{title=L("Music service","Источник музыки"),op="services"})
@@ -478,6 +563,76 @@ local function open_settings()
 end
 local function select_row(item)
     if not item then return end
+    if item.op=="library" then
+        local rows={{title=L("Add to favorites","В избранное"),artist=st.title or "",op="favorite"},
+            {title=L("Recently played","Недавние треки"),artist=provider().."  ·  "..#recent,op="history"}}
+        list(L("My music","Моя музыка"),rows)
+        return
+    elseif item.op=="favorite" then
+        reset()
+        if st.title and #st.title>0 and not switching then
+            send("favorite",{title=st.title,artist=st.artist or ""})
+        else say(L("No track","Нет трека")) end
+        return
+    elseif item.op=="history" then
+        local rows=table.clone(recent)
+        if #rows==0 then rows={{title=L("No tracks yet","Здесь пока пусто"),op="recent"}} end
+        list(L("Recently played","Недавние треки"),rows)
+        return
+    elseif item.op=="recent" then return
+    elseif item.op=="playback" then
+        local rows={
+            {title=L("Autoplay on tune-in","Автозапуск радио"),op="autoplay"},
+            {title=L("Sleep timer","Таймер сна"),artist=if sleep_at then tostring(math.ceil((sleep_at-clock)/60))..L(" min"," мин") else L("Off","Выключен"),op="timer"},
+        }
+        if #services>1 then table.insert(rows,{title=L("Follow active player","Автовыбор плеера"),op="follow"}) end
+        list(L("Playback","Воспроизведение"),rows)
+        view.hint=provider()
+        return
+    elseif item.op=="follow" then
+        follow=not follow
+        remember("follow",if follow then "on" else "off")
+        detect_at=0
+        return
+    elseif item.op=="autoplay" then
+        autoplay=not autoplay
+        save("autoplay",if autoplay then "on" else "off")
+        sync_preferences()
+        return
+    elseif item.op=="timer" then
+        local rows={}
+        for _,n in ipairs({0,15,30,45,60,90}) do
+            table.insert(rows,{title=if n==0 then L("Off","Выключить") else tostring(n)..L(" min"," мин"),op="duration",value=n})
+        end
+        list(L("Sleep timer","Таймер сна"),rows)
+        return
+    elseif item.op=="duration" then
+        sleep_at=if item.value==0 then nil else clock+item.value*60
+        reset()
+        say(if sleep_at then L("Timer set","Таймер включён") else L("Timer off","Таймер выключен"))
+        return
+    elseif item.op=="appearance" then
+        local rows={}
+        for _,name in ipairs({"Glass","AMOLED","Classic"}) do
+            table.insert(rows,{title=name,op="theme",value=name})
+        end
+        list(L("Appearance","Оформление"),rows)
+        view.hint=provider()
+        view.sel=table.find({"Glass","AMOLED","Classic"},appearance) or 1
+        return
+    elseif item.op=="theme" then
+        appearance=item.value
+        save("theme",appearance)
+        reset()
+        return
+    elseif item.op=="language" then
+        list(L("Language","Язык"),{
+            {title=L("System language","Язык системы"),op="auto"},
+            {title="English",op="en"},
+            {title="Русский",op="ru"},
+        })
+        return
+    end
     if item.op=="services" then
         local rows={}
         for _,id in ipairs(services) do
@@ -489,17 +644,12 @@ local function select_row(item)
     end
     if item.op=="chooseService" then
         reset()
-        if item.value~=service and not selecting then
-            cancel_tuning=tune_pending~=nil
-            tune_seq,tune_pending=nil,nil
-            selecting=clock+8
-            send("select_player",{value=item.value})
-        end
+        choose_service(item.value,true)
         return
     end
     if item.op=="animations" then
         animations=not animations
-        if vise.storage then vise.storage.set("animations",if animations then "on" else "off") end
+        save("animations",if animations then "on" else "off")
         item.artist=if animations then L("On","Включены") else L("Off","Выключены")
         return
     end
@@ -507,7 +657,7 @@ local function select_row(item)
     if item.op=="directAllowed" then
         direct_allowed=not direct_allowed
         if not direct_allowed then set_direct(false) end
-        if vise.storage then vise.storage.set("directMode",if direct_allowed then "on" else "off") end
+        save("directMode",if direct_allowed then "on" else "off")
         send_bindings()
         return
     end
@@ -517,7 +667,7 @@ local function select_row(item)
     if item.op=="bind" then set_shortcut(item) return end
     if item.op=="en" or item.op=="ru" or item.op=="auto" then
         change_language(item.op)
-        back()
+        reset()
         open_settings()
     end
 end
@@ -623,7 +773,8 @@ for i,char in ipairs(characters("АБВГДЕЁЖЗИЙКЛМНОПРСТУФХ�
     display_glyphs[char]=string.char(0xC0+math.floor(slot/64),0x80+slot%64)
 end
 local function display_text(value)
-    -- Only remap rendered text for the VISE font atlas.
+    -- External HUD fonts use real Unicode. The legacy atlas uses custom slots.
+    if pixel_fonts then return value end
     return (value:gsub("[\208\209][\128-\191]",display_glyphs)
         :gsub("…","..."):gsub("·","."):gsub("•","."):gsub("—","-"):gsub("–","-"))
 end
@@ -634,7 +785,8 @@ local function fonts_for(H: number)
         return F
     end
     local function load(scale: number, bold: boolean?): number?
-        local size=math.floor(H*scale)
+        local size=math.clamp(math.floor(H*scale+.5),6,128)
+        if pixel_fonts then return size+(if bold then 256 else 0) end
         if bold then
             local font=vise.ui.load_font(DIR.."carbon-phone-bold.ttf",size)
             if font then return font end
@@ -660,12 +812,25 @@ local function rect(x: number, y: number, w: number, h: number, c: { number }, r
     vise.ui.draw_rect(x, y, w, h, c[1], c[2], c[3], c[4], r)
 end
 
+local function measure(s,f)
+    if pixel_fonts and f then
+        local w,h=vise.ui.measure_text_px(s,f%256,if f>=256 then 2 else 0)
+        if w and w>0 then return w,h end
+        return #characters(s)*(f%256)*.56,f%256
+    end
+    return vise.ui.measure_text(s,f)
+end
+
 -- align: 0 left, 1 centre, 2 right
 local function text(x: number, y: number, s: string, c: { number }, f: number?, align: number?, maxw: number?)
     if align == 1 or align == 2 then
-        local w = vise.ui.measure_text(s, f)
+        local w = measure(s, f)
         if maxw then w=math.min(w,maxw) end
         x -= if align == 1 then w / 2 else w
+    end
+    if pixel_fonts and f then
+        if vise.ui.draw_text_px(x,y,s,f%256,c[1],c[2],c[3],c[4],if f>=256 then 2 else 0,0) then return end
+        f=nil
     end
     vise.ui.draw_text(x, y, s, c[1], c[2], c[3], c[4], f)
 end
@@ -693,7 +858,7 @@ local function fit(s: any, f: number?, maxw: number): string
     local out = t
     -- Leave room for glyph overhang and for VISE's different 3D font scaling.
     local room=maxw*.89
-    if vise.ui.measure_text(t, f) > room then
+    if measure(t, f) > room then
         local n = #t
         out = ""
         while n > 1 do
@@ -704,7 +869,7 @@ local function fit(s: any, f: number?, maxw: number): string
                 nextByte=string.byte(t,n+1) or 0
             end
             local cand = string.sub(t, 1, n) .. "..."
-            if vise.ui.measure_text(cand, f) <= room then
+            if measure(cand, f) <= room then
                 out = cand
                 break
             end
@@ -751,7 +916,7 @@ local function display(X,Y,W,H)
         if w<=0 then return end
         local xx=X+x*W
         local clip=xx-(if align==1 then w/2 elseif align==2 then w else 0)
-        vise.ui.push_clip_rect(clip,Y+y*H,clip+w,Y+math.min(.995,y+.069)*H)
+        vise.ui.push_clip_rect(clip,Y+y*H,w,math.min(.995-y,.069)*H)
         text(xx,Y+y*H,fit(str,font,w),color,font,align,w)
         vise.ui.pop_clip_rect()
     end
@@ -773,11 +938,14 @@ local function display(X,Y,W,H)
         return vise.ui.draw_image(DIR.."glass-"..name..".png",X+x*W,Y+y*H,w*W,h*H,1,1,1,opacity or 1)
     end
     local function draw_art()
-        local x,y,size=60/512,116/1024,392/512
+        local y,size=104/1024,416/512
+        local edge=math.min(W,H/2)*size
+        local x=.5-edge/(2*W)
+        y+=(H*size/2-edge)/(2*H)
         local image=if switching or selecting then nil else st.cover
         local reveal=if animations then smooth((clock-cover_at)/.24) else 1
-        if not image or image=="" or not vise.ui.draw_image(image,X+x*W,Y+y*H,size*W,size*W,1,1,1,.32+.68*reveal) then
-            texture("disc-"..style,x,y,size,size/2)
+        if not image or image=="" or not vise.ui.draw_image(image,X+x*W,Y+y*H,edge,edge,1,1,1,.32+.68*reveal) then
+            texture("disc-"..style,x,y,edge/W,edge/H)
         end
     end
     local function slider(x,y,w,value,active,fill)
@@ -791,7 +959,7 @@ local function display(X,Y,W,H)
         local w=content*W
         if title_cache.song~=song or title_cache.font~=f.title then
             local t=display_text(song:gsub("[%c]"," "))
-            title_cache={song=song,font=f.title,text=t,width=vise.ui.measure_text(t,f.title)}
+            title_cache={song=song,font=f.title,text=t,width=measure(t,f.title)}
         end
         local t=title_cache.text
         local overflow=title_cache.width-w
@@ -799,7 +967,7 @@ local function display(X,Y,W,H)
         local age=clock-title_at
         if animations and not switching and overflow>0 and age>.9 and age<1.6+travel then
             local px,py=X+x*W,Y+y*H
-            vise.ui.push_clip_rect(px,py,px+w,py+.060*H)
+            vise.ui.push_clip_rect(px,py,w,.060*H)
             text(px-math.min(overflow,(age-.9)*W*.17),py,t,WHITE,f.title)
             vise.ui.pop_clip_rect()
         else
@@ -807,8 +975,18 @@ local function display(X,Y,W,H)
         end
     end
 
+    if appearance=="AMOLED" then
+        box(0,0,1,1,BLACK,0)
+    elseif appearance=="Classic" then
+        box(0,0,1,1,BG,0)
+        box(0,0,1,.093,theme.tint,0)
+        box(.05,.68,.90,.122,SURFACE,20)
+        box(left,.901,content,.070,SURFACE,16)
+    else
+        texture(if view.kind=="player" then style else "menu-"..style,0,0,1,1)
+        if palette then box(0,0,1,1,palette,0) end
+    end
     if view.kind=="player" then
-        texture(style,0,0,1,1)
         local duo=#services>1
         if selected=="source" then box(left,.024,.606,.063,ACC,32) end
         local head=if selected=="source" then INK else WHITE
@@ -828,10 +1006,7 @@ local function display(X,Y,W,H)
         icon("settings",.859,.056,.068,if selected=="settings" then INK else WHITE)
         hotspot(.795,.024,.128,.063,open_settings,"settings")
         draw_art()
-        if untilTime>clock then
-            box(left,.430,content,.060,SURFACE,24)
-            label(.5,.445,notice,WHITE,f.small,content-.04,1)
-        end
+
         local title=if selecting then L("Switching player…","Смена плеера…")
             elseif switching then L("Changing track…","Смена трека…")
             elseif st.title and #st.title>0 then st.title
@@ -840,14 +1015,16 @@ local function display(X,Y,W,H)
         local artist=if st.state and not st.desktop then L("Open "..provider().." on the PC","Открой "..provider().." на ПК")
             elseif selecting then L("Connecting…","Подключение…")
             elseif not switching and st.artist and #st.artist>0 then st.artist else provider()
-        track_title(left,.512,title)
-        label(left,.563,artist,GREY,f.body,content)
+        local intro=if animations then (1-smooth((clock-title_at)/.25))*.007 else 0
+        track_title(left,.516+intro,title)
+        label(left,.565+intro,artist,GREY,f.body,content)
 
         local pos=position()
         local has_timing=not selecting and not switching and (st.duration or 0)>0
         local ratio=if has_timing then math.clamp(pos/math.max(1,st.duration or 0),0,1) else 0
         slider(left,.623,content,ratio,selected=="seek",if selected=="seek" then ACC else WHITE)
         local time_color=if selected=="seek" then ACC else GREY
+        if untilTime<=clock then
         label(left,.639,if has_timing then mmss(pos) else "-:--",time_color,f.small,.22)
         label(right,.639,if has_timing then mmss(st.duration) else "-:--",time_color,f.small,.24,2)
         local status=if selecting then ""
@@ -860,6 +1037,9 @@ local function display(X,Y,W,H)
             elseif st.ready==false then L("Starting…","Запуск…")
             else L("Select radio","Выбери радио")
         label(.5,.639,status,ACC,f.small,.465,1)
+        else
+            label(.5,.639,notice,ACC,f.small,content,1)
+        end
         hotspot(left,.606,content,.063,nil,"seek",function(dx)
             if not switching and (st.duration or 0)>0 and (direct_active or st.can_play~=false) then
                 -- Repeated steps may arrive before the previous Windows timeline update.
@@ -933,7 +1113,6 @@ local function display(X,Y,W,H)
         output_button(left,"radioOutput",L("Radio","Радио"),false)
         output_button(left+half,"directOutput",L("Direct","Напрямую"),true)
     else
-        texture("menu-"..style,0,0,1,1)
         local v=view
         local back_color=if selected=="back" then ACC else WHITE
         chevron(.094,.057,false,back_color)
@@ -941,6 +1120,7 @@ local function display(X,Y,W,H)
         hotspot(left,.023,.29,.066,go_back,"back")
         waveform(.845,.057)
         label(left,.108,v.title,WHITE,f.heading,content)
+        if v.rows and #v.rows>7 then label(right,.166,tostring(v.sel).." / "..#v.rows,GREY,f.small,.20,2) end
         if v.hint then label(left,.168,v.hint,GREY,f.small,content) end
 
         if v.capture then
@@ -956,10 +1136,11 @@ local function display(X,Y,W,H)
                 local y=.212+(i-start)*.101
                 local focused=selected=="list"..i
                 local description=if item.op=="services" then provider() else item.artist or ""
-                local marker=if item.op=="animations" or item.op=="directAllowed" then "toggle"
+                local marker=if item.op=="animations" or item.op=="directAllowed" or item.op=="follow" or item.op=="autoplay" then "toggle"
+                    elseif item.op=="theme" then "theme"
                     elseif item.op=="chooseService" then "service"
                     elseif item.op=="auto" or item.op=="ru" or item.op=="en" then "language" else nil
-                local chosen=(marker=="language" and item.op==language_mode) or (marker=="service" and item.value==service)
+                local chosen=(marker=="theme" and appearance==item.value) or (marker=="language" and item.op==language_mode) or (marker=="service" and item.value==service)
                 box(left,y,content,.091,if focused then ACC else SHINE,W*.047)
                 box(left+.004,y+.002,content-.008,.087,if focused then theme.tint else GLASS,W*.045)
                 local tx=.120
@@ -970,12 +1151,12 @@ local function display(X,Y,W,H)
                 label(tx,y+(if description~="" then .011 else .028),item.title,if focused then ACC else WHITE,f.row,if marker then .79-tx else .738)
                 if description~="" then label(tx,y+.050,description,GREY,f.small,.68) end
                 if marker=="toggle" then
-                    local on=if item.op=="animations" then animations else direct_allowed
+                    local on=if item.op=="animations" then animations elseif item.op=="follow" then follow elseif item.op=="autoplay" then autoplay else direct_allowed
                     box(.782,y+.031,.108,.028,if on then ACC else TRACK,14)
                     dot(if on then .862 else .810,y+.045,W*.042,if on then BLACK else WHITE)
                 elseif chosen then
                     icon("check",.847,y+.045,.058,ACC)
-                elseif not marker and (item.op=="shortcuts" or item.op=="shortcut" or item.op=="manualBinding" or item.op=="services") then
+                elseif not marker and (item.op=="shortcuts" or item.op=="shortcut" or item.op=="manualBinding" or item.op=="services" or item.op=="playback" or item.op=="library" or item.op=="appearance" or item.op=="language" or item.op=="timer" or item.op=="history") then
                     chevron(.853,y+.045,true,if focused then ACC else GREY)
                 end
                 hotspot(left,y,content,.091,function() v.sel=i select_row(item) end,"list"..i,nil,i)
@@ -1067,15 +1248,18 @@ local function sync_input(active)
         input_ping=clock+.25
     end
 end
-local glass_supported=type(vise.ui.glass_begin)=="function" and
-    type(vise.ui.glass_end)=="function" and type(vise.ui.glass_debug)=="function"
-if not glass_supported then vise.log("Carbon VI: phone-glass API not available in this VISE build") end
+if stock_screen then
+    vise.log("Carbon VI: using VISE screen_rect, F8 toggles the player")
+elseif not glass_supported then
+    vise.log("Carbon VI: phone drawing API unavailable")
+end
 local last_error=nil
 local warned=false
 vise.log("Carbon VI: phone script started")
 local block=0
 local function openApp(source, is_native_page)
-    if visible or not glass_supported then return end
+    if visible or not (glass_supported or stock_screen) then return end
+    standalone=source=="F8" or source=="panel shortcut"
     native_page=is_native_page
     local phone=vise.gameui.phone
     page_focus=if native_page and phone.focus_seq then phone.focus_seq() else nil
@@ -1116,6 +1300,7 @@ closeApp=function()
     end_capture()
     pending_seek=nil
     visible=false
+    standalone=false
     sync_input(false)
     if service~="" then send_bindings() end
     claim(false)
@@ -1139,7 +1324,9 @@ local function run_shortcut(action,source)
         return
     end
     shortcut_sources[action]={source=source,at=clock}
-    if action==2 and tile then
+    if action==2 and stock_screen and not tile then
+        openApp("panel shortcut",false)
+    elseif action==2 and tile then
         open_until=clock+2.4
         local phone=vise.gameui and vise.gameui.phone
         if phone and phone.is_open and not phone.is_open() then send("open_phone") end
@@ -1163,8 +1350,51 @@ vise.events.on("carbon:shortcut",function(p)
     if p.key and p.key~=bindings[p.action] then return end
     run_shortcut(p.action,"native")
 end)
+local function register_phone(g)
+    -- Avoid calling picture_load when the host already reported no phone.
+    -- In Classic this can disable pictures for the entire session.
+    if stock_screen and type(g.status)=="function" then
+        local ok,status=pcall(g.status)
+        if ok and type(status)=="string" and string.find(status,"phone=unavailable",1,true) then
+            if not phone_unavailable then
+                vise.log("Carbon VI: phone unavailable, using F8 panel without registering a picture")
+            end
+            phone_unavailable=true
+            return
+        end
+    end
+    phone_unavailable=false
+    local opts={id="carbon_vi",label="Carbon VI",icon_path=DIR.."icon.png"}
+    opts.on_open=function()openApp("tile",opts.stock_id~=nil)end
+    local why
+    tile,why=GameUI.phone.app(opts)
+    if not tile and stock_screen and why=="not_supported" and type(g.phone.selected_app)=="function" then
+        opts.on_open=nil
+        tile,why=GameUI.phone.app(opts)
+    end
+    if not tile and glass_supported and g.phone and g.phone.focus_seq and vise.input.block_game_keys then
+        opts.stock_id=0x5E18DE2B
+        tile,why=GameUI.phone.app(opts)
+    end
+    native_tile=opts.stock_id~=nil and tile~=nil
+    if tile then
+        vise.log("Carbon VI: phone app registered, id="..tostring(tile))
+    elseif last_error~=tostring(why) then
+        last_error=tostring(why)
+        vise.log("Carbon VI: phone app registration failed: "..last_error)
+    end
+end
 vise.on_tick(function(dt)
     clock+=dt
+    if sleep_at and clock>=sleep_at and not selecting then
+        sleep_at=nil
+        send("pause")
+        say(L("Sleep timer","Таймер сна"))
+    end
+    if follow and #services>1 and clock>=detect_at and not selecting and not tune_seq and not output_seq and view.kind=="player" then
+        send("detect")
+        detect_at=clock+3
+    end
     if selecting and clock>=selecting then
         selecting=nil
         say(L("Check the desktop player","Проверь плеер на ПК"))
@@ -1214,23 +1444,13 @@ vise.on_tick(function(dt)
         end
     end
     local phone_open=g and g.phone and g.phone.is_open and g.phone.is_open()
-    if glass_supported and #services>0 and not tile and (clock>=ready or (phone_open and not was_open)) and g and g.available() then
+    if (glass_supported or stock_screen) and #services>0 and not tile and (clock>=ready or (phone_open and not was_open)) and g and g.available() then
         ready=clock+(if phone_open then 1 else 5)
-        local opts={id="carbon_vi",label="Carbon VI",icon_path=DIR.."icon.png"}
-        opts.on_open=function()openApp("tile",opts.stock_id~=nil)end
-        local why
-        tile,why=GameUI.phone.app(opts)
-        if not tile and g.phone and g.phone.focus_seq and vise.input.block_game_keys then
-            opts.stock_id=0x5E18DE2B
-            tile,why=GameUI.phone.app(opts)
-        end
-        native_tile=opts.stock_id~=nil and tile~=nil
-        if tile then
-            vise.log("Carbon VI: phone app registered, id="..tostring(tile))
-        elseif last_error~=tostring(why) then
-            last_error=tostring(why)
-            vise.log("Carbon VI: phone app registration failed: "..last_error)
-        end
+        register_phone(g)
+    end
+    if stock_screen and vise.input.just_pressed("F8") and service~="" then
+        open_until=nil
+        if visible then closeApp() else openApp("F8",false) end
     end
     if open_until then
         if visible or clock>open_until then
@@ -1249,7 +1469,7 @@ vise.on_tick(function(dt)
     end
     if g and g.phone and g.phone.is_open then
         local showing=phone_open
-        if visible and not showing and was_open and not native_page then closeApp() end
+        if visible and not showing and (was_open or (stock_screen and not standalone and clock-opened_at>.4)) and not native_page then closeApp() end
         was_open=showing
     end
     if visible and native_page and page_focus~=nil and clock>suppress and g.phone.focus_seq()~=page_focus then
@@ -1260,9 +1480,16 @@ vise.on_tick(function(dt)
         else closeApp() end
     end
     if visible and native_page and #stack>0 then block_native_back() end
-    if visible and clock-(glass_at or opened_at)>1.5 then
+    if visible and clock-(glass_at or opened_at)>(if stock_screen and not glass_at then 6 else 1.5) then
         vise.log("Carbon VI: phone texture was not available, closing player")
         closeApp()
+    end
+    if stock_screen and visible and was_open and tile and clock>=input_ping then
+        -- VISE automatically releases occupancy on a home grid refresh.
+        if claimed and g.phone.screen_state then
+            local state=g.phone.screen_state()
+            if type(state)=="table" and state.overlay_token==0 then claimed=false end
+        end
     end
     claim(visible and was_open and not native_page)
     home_inputs(not (visible and was_open and not native_page))
@@ -1276,36 +1503,62 @@ vise.on_tick(function(dt)
         poll-=dt
         if poll<=0 and not view.capture and not selecting then
             if service=="" then send("hello") else send("state") end
-            poll=if switching or wake_until then .22 elseif view.kind=="player" then .55 else 1.4
+            poll=if switching or wake_until then .22 elseif view.kind~="player" then 1.8 elseif st.desktop==false then 1.5 elseif st.playing==false and st.cover and st.cover~="" then .90 else .55
         end
     end
     sync_input(visible and glass_at~=nil and clock-glass_at<.45)
     gameKeys(if not visible then 0 elseif view.capture then 2 else 1)
 end)
+local function screen_bounds()
+    local vw,vh=vise.ui.viewport_size()
+    if not vw or not vh or vw<=0 or vh<=0 then return end
+    local x,y,w,h
+    if was_open and not standalone then x,y,w,h=phone_api.screen_rect() end
+    if type(x)~="number" or type(y)~="number" or type(w)~="number" or type(h)~="number"
+        or not (x>=0 and y>=0 and w>.04 and h>.1 and x+w<=1.001 and y+h<=1.001) then
+        if not standalone then
+            x,y,w,h=.775,.445,.175,.485
+        else
+            local height=math.min(vh*.78,vw*1.6)
+            return math.floor(.95*vw-height/2),math.floor((vh-height)/2),math.floor(height/2),math.floor(height)
+        end
+    end
+    return math.floor(x*vw+.5),math.floor(y*vh+.5),math.floor(w*vw+.5),math.floor(h*vh+.5)
+end
 vise.ui.on_hud(function()
-    if not visible or not (was_open or native_page) or not pick_glass() then return end
-    local w,h=vise.ui.glass_begin()
-    if not w or not h then
-        glass_sel=-1
-        glass_check=math.min(glass_check,clock+.15)
-        return
+    if not visible then return end
+    if not (was_open or native_page or standalone) then return end
+    local x,y,w,h=0,0,nil,nil
+    if stock_screen then
+        x,y,w,h=screen_bounds()
+        if not w or not h then return end
+    else
+        if not pick_glass() then return end
+        w,h=vise.ui.glass_begin()
+        if not w or not h then
+            glass_sel=-1
+            glass_check=math.min(glass_check,clock+.15)
+            return
+        end
     end
     targets={}
     collecting=true
     local ok,err=pcall(function()
-        vise.ui.push_clip_rect(0,0,w,h)
-        rect(0,0,w,h,BG,0)
-        display(0,0,w,h)
+        vise.ui.push_clip_rect(x,y,w,h)
+        rect(x,y,w,h,BG,0)
+        display(x,y,w,h)
         vise.ui.pop_clip_rect()
     end)
     collecting=false
     target_view=view
-    vise.ui.glass_end()
+    if glass_supported then vise.ui.glass_end() end
     if ok then
-        if not glass_at then vise.log("Carbon VI: frame drawn to the phone texture") end
+        if not glass_at then
+            vise.log(if stock_screen then "Carbon VI: frame drawn via VISE screen_rect" else "Carbon VI: frame drawn to the phone texture")
+        end
         glass_at=clock
     else
-        vise.log("Carbon VI: drawing phone texture failed: "..tostring(err))
+        vise.log("Carbon VI: drawing player failed: "..tostring(err))
         closeApp()
     end
 end)

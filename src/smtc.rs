@@ -13,7 +13,7 @@ use windows::Media::MediaPlaybackAutoRepeatMode as Repeat;
 use windows::Storage::Streams::DataReader;
 
 /// Covers kept on disk; older ones are deleted.
-const MAX_COVERS: usize = 100;
+const MAX_COVERS: usize = 32;
 /// Spotify's thumbnails are ~300x300 JPEGs; anything far bigger is not one.
 const MAX_THUMB: u64 = 4 << 20;
 
@@ -26,6 +26,7 @@ pub struct Now {
     pub timing: bool,
     /// Path relative to the scripts folder, "" when there is no cover.
     pub cover: String,
+    pub tint: Option<[u8;3]>,
     pub shuffle: Option<bool>,
     pub repeat: Option<u8>,
 }
@@ -36,6 +37,7 @@ pub struct Smtc {
     mgr: Option<Manager>,
     song_key: String,
     art: Artwork,
+    watch: Option<Watch>,
     timeline: Timeline,
     /// Some desktop builds register an opaque Chromium session.
     session_id: Option<String>,
@@ -46,6 +48,8 @@ pub struct Smtc {
 #[derive(Default)]
 struct Artwork {
     file: String,
+    tint: Option<[u8;3]>,
+    revision: u64,
     previous: Option<u64>,
     current: Option<u64>,
     started: Option<Instant>,
@@ -56,6 +60,7 @@ impl Artwork {
         if changed {
             self.previous = self.current.take().or(self.previous);
             self.file.clear();
+            self.tint = None;
             self.started = Some(now);
         } else if self.next.is_some_and(|t| t > now) {
             return false;
@@ -322,8 +327,43 @@ impl Smtc {
     }
 
     /// What Spotify plays now; None when Spotify is not running.
-    pub fn now(&mut self) -> Option<Now> {
+    pub fn playing_track(&mut self) -> Option<(String,String)> {
         let s = self.session()?;
+        if s.GetPlaybackInfo().ok()?.PlaybackStatus().ok()? != Status::Playing {return None;}
+        let props = s.TryGetMediaPropertiesAsync().ok()?.join().ok()?;
+        Some((props.Title().ok()?.to_string(),props.Artist().ok()?.to_string()))
+    }
+
+    pub fn track_matches(&mut self, title:&str, artist:&str) -> bool {
+        let Some(props) = self.session().and_then(|s| s.TryGetMediaPropertiesAsync().ok()?.join().ok()) else {return false};
+        props.Title().is_ok_and(|t| t.to_string()==title) && props.Artist().is_ok_and(|a| a.to_string()==artist)
+    }
+
+    pub fn only_playing(&mut self) -> Option<Player> {
+        let _ = self.session();
+        let sessions = self.mgr.as_ref()?.GetSessions().ok()?;
+        let mut active = None;
+        for i in 0..sessions.Size().ok()? {
+            let item = sessions.GetAt(i).ok()?;
+            if item.GetPlaybackInfo().ok()?.PlaybackStatus().ok()? != Status::Playing { continue; }
+            let id = item.SourceAppUserModelId().ok()?.to_string();
+            for p in [Player::Spotify,Player::Yandex] {
+                if p.session(&id) {
+                    if active.is_some_and(|other| other!=p) {return None;}
+                    active=Some(p);
+                }
+            }
+        }
+        active
+    }
+
+    pub fn now(&mut self, worker: &mut CoverWorker) -> Option<Now> {
+        let s = self.session()?;
+        if !self.watch.as_ref().is_some_and(|w| w.session == s) {
+            self.watch = Watch::new(&s);
+            self.art.next = None;
+        }
+        let dirty = self.watch.as_ref().is_some_and(|w| w.dirty.swap(false, Ordering::AcqRel));
         let info = s.GetPlaybackInfo().ok()?;
         let playing = info.PlaybackStatus().ok() == Some(Status::Playing);
         let shuffle = info
@@ -367,15 +407,22 @@ impl Smtc {
         let changed = !title.is_empty() && key != self.song_key;
         let timing = !title.is_empty() && self.timeline.ready(changed, stamp, duration_ms);
         let now = Instant::now();
-        if !title.is_empty() && self.art.due(changed, now) {
-            self.song_key = key;
-            if let Some(bytes) = thumbnail(&props) {
-                let hash = cover_hash(&bytes);
-                if self.art.accepts(hash, now) {
-                    if let Some(file) = save_cover(&bytes, hash) {
-                        self.art.current = Some(hash);
-                        self.art.file = file;
-                    }
+        if dirty || changed || title.is_empty() {
+            self.art.revision = worker.invalidate();
+            self.art.next = None;
+        }
+        if !title.is_empty() {
+            if self.art.due(changed, now) {
+                self.song_key = key;
+                if !worker.request(self.art.revision, props, self.art.current) {
+                    self.art.next = None;
+                }
+            }
+            for (revision,hash,file,tint) in worker.results.try_iter() {
+                if revision == self.art.revision && self.art.accepts(hash,now) {
+                    self.art.current = Some(hash);
+                    self.art.file = file;
+                    self.art.tint = Some(tint);
                 }
             }
         }
@@ -387,6 +434,7 @@ impl Smtc {
             duration_ms,
             timing,
             cover: self.art.file.clone(),
+            tint: self.art.tint,
             shuffle,
             repeat,
         })
@@ -463,6 +511,78 @@ fn cover_hash(bytes: &[u8]) -> u64 {
     })
 }
 
+use std::sync::{Arc,atomic::{AtomicBool,AtomicU64,Ordering},mpsc};
+use windows::Media::Control::{GlobalSystemMediaTransportControlsSessionMediaProperties as Properties,MediaPropertiesChangedEventArgs};
+
+struct Watch {
+    session: Session,
+    token: i64,
+    dirty: Arc<AtomicBool>,
+}
+impl Watch {
+    fn new(session:&Session) -> Option<Self> {
+        let dirty = Arc::new(AtomicBool::new(false));
+        let flag = dirty.clone();
+        let handler = windows::Foundation::TypedEventHandler::<Session,MediaPropertiesChangedEventArgs>::new(move |_,_| {
+            flag.store(true,Ordering::Release);
+            Ok(())
+        });
+        let token = session.MediaPropertiesChanged(&handler).ok()?;
+        Some(Self { session:session.clone(), token,dirty })
+    }
+}
+impl Drop for Watch {
+    fn drop(&mut self) { let _ = self.session.RemoveMediaPropertiesChanged(self.token); }
+}
+
+// At most one thumbnail decoding and one waiting. Retire work on song or service changes.
+pub struct CoverWorker {
+    revision: Arc<AtomicU64>,
+    tx: Option<mpsc::SyncSender<(u64,Properties,Option<u64>)>>,
+    results: mpsc::Receiver<(u64,u64,String,[u8;3])>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+impl CoverWorker {
+    pub fn new() -> Self {
+        let revision = Arc::new(AtomicU64::new(0));
+        let current = revision.clone();
+        let (tx,rx) = mpsc::sync_channel::<(u64,Properties,Option<u64>)>(1);
+        let (out,results) = mpsc::sync_channel(2);
+        let thread = std::thread::spawn(move || {
+            use windows::Win32::System::WinRT::{RoInitialize,RoUninitialize,RO_INIT_MULTITHREADED};
+            let init = unsafe { RoInitialize(RO_INIT_MULTITHREADED) }.is_ok();
+            while let Ok((id,props,previous)) = rx.recv() {
+                if id != current.load(Ordering::Acquire) {continue;}
+                let Some(bytes) = thumbnail(&props) else { continue };
+                let hash = cover_hash(&bytes);
+                if previous == Some(hash) || id != current.load(Ordering::Acquire) {continue;}
+                if let Some((file,tint)) = save_cover(&bytes,hash) {
+                    if id == current.load(Ordering::Acquire) {
+                        let _ = out.try_send((id,hash,file,tint));
+                    }
+                }
+            }
+            if init {unsafe {RoUninitialize()}}
+        });
+        Self { revision,tx:Some(tx),results,thread:Some(thread) }
+    }
+    fn invalidate(&mut self) -> u64 {
+        let id = self.revision.fetch_add(1,Ordering::AcqRel)+1;
+        while self.results.try_recv().is_ok() {}
+        id
+    }
+    fn request(&self, id:u64, props:Properties, previous:Option<u64>) -> bool {
+        self.tx.as_ref().is_some_and(|tx| tx.try_send((id,props,previous)).is_ok())
+    }
+}
+impl Drop for CoverWorker {
+    fn drop(&mut self) {
+        self.invalidate();
+        self.tx.take();
+        if let Some(task) = self.thread.take() { let _ = task.join(); }
+    }
+}
+
 fn thumbnail(
     props: &windows::Media::Control::GlobalSystemMediaTransportControlsSessionMediaProperties,
 ) -> Option<Vec<u8>> {
@@ -477,19 +597,23 @@ fn thumbnail(
     Some(bytes)
 }
 
+pub(crate) static SCREEN: AtomicBool = AtomicBool::new(false);
+
 // Phone Glass caches by path. Name each PNG after the actual thumbnail bytes.
 // Store just the prepared image, avoiding a second raw file and redundant decodes.
-fn save_cover(bytes: &[u8], hash: u64) -> Option<String> {
-    let rel = format!("carbon_vi/covers/{hash:016x}.glass.png");
+fn save_cover(bytes: &[u8], hash: u64) -> Option<(String,[u8;3])> {
+    let screen = SCREEN.load(Ordering::Acquire);
+    let kind = if screen { "phone" } else { "glass" };
+    let rel = format!("carbon_vi/covers/{hash:016x}.{kind}.png");
     let path = crate::scripts_dir()?.join(&rel);
     let dir = path.parent()?;
+    let (png,tint) = crate::cover::prepare(bytes,screen)?;
     if !path.is_file() {
-        let png = crate::cover::prepare(bytes)?;
         std::fs::create_dir_all(dir).ok()?;
         write_cover(&path, &png).ok()?;
         prune(dir, &path);
     }
-    Some(rel)
+    Some((rel,tint))
 }
 
 fn write_cover(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
@@ -512,7 +636,7 @@ fn prune(dir: &std::path::Path, current: &std::path::Path) {
         .filter(|e| {
             e.file_name().to_str().is_some_and(|s| {
                 ((s.len() == 20 && s.ends_with(".jpg"))
-                    || (s.len() == 26 && s.ends_with(".glass.png")))
+                    || (s.len() == 26 && (s.ends_with(".glass.png") || s.ends_with(".phone.png"))))
                     && s.bytes().take(16).all(|c| c.is_ascii_hexdigit())
             })
         })

@@ -24,6 +24,15 @@ pub fn read() -> Status {
     let f: extern "system" fn() -> u32 = unsafe { std::mem::transmute(addr) };
     Status(f())
 }
+pub fn epoch() -> u32 {
+    let Some(addr) = export(b"carbon_vi_epoch\0") else { return 0 };
+    let f: extern "system" fn() -> u32 = unsafe { std::mem::transmute(addr) };
+    f()
+}
+pub fn current(player: crate::player::Player, epoch: u32) -> bool {
+    let status = read();
+    !status.switching() && status.player() == player && self::epoch() == epoch
+}
 pub fn controller() -> u64 {
     let Some(addr) = export(b"carbon_vi_controller\0") else {
         return 0;
@@ -38,6 +47,18 @@ pub fn session_volume(player: crate::player::Player, level: Option<u32>) -> Opti
     (value <= 100).then_some(value)
 }
 
+pub fn autoplay(mask: u32) {
+    if let Some(addr) = export(b"carbon_vi_autoplay\0") {
+        let f: extern "system" fn(u32) = unsafe { std::mem::transmute(addr) };
+        f(mask)
+    }
+}
+pub fn cancel_start() {
+    if let Some(addr) = export(b"carbon_vi_cancel_start\0") {
+        let f: extern "system" fn() = unsafe { std::mem::transmute(addr) };
+        f()
+    }
+}
 pub fn radio_play(player: crate::player::Player) -> bool {
     let Some(addr) = export(b"carbon_vi_radio_play\0") else { return false };
     let f: extern "system" fn(u32) -> u32 = unsafe { std::mem::transmute(addr) };
@@ -111,7 +132,7 @@ impl Status {
     }
     pub fn hint(self) -> &'static str {
         if !self.enabled() {
-            "Включите Carbon VI в VODKA"
+            "Включите мод Carbon VI"
         } else if self.direct() {
             "Напрямую через Windows"
         } else if self.0 & 128 == 0 {

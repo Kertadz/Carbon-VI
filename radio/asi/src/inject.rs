@@ -649,8 +649,9 @@ impl SpotifyVolume {
     pub fn tick(&mut self, on: bool, grace: bool, playing: bool, entering_direct: bool) {
         if on {
             self.restore_due = None;
-            // (re)lower every 2 s at most: Spotify makes its session when it starts playing, and a user may raise it
-            if self.last_check.map(|t| t.elapsed() < Duration::from_secs(2)).unwrap_or(false) && FEED.load(Ordering::Relaxed) { return; }
+            // Recheck sooner during playback when switching devices can orphan a session.
+            let interval = Duration::from_millis(if playing { 750 } else { 2000 });
+            if self.last_check.map(|t| t.elapsed() < interval).unwrap_or(false) && FEED.load(Ordering::Relaxed) { return; }
             self.last_check = Some(Instant::now());
             unsafe { self.lower(playing); }
         } else if grace && self.saved.is_some() {

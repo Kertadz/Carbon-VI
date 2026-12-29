@@ -51,12 +51,14 @@ pub(crate) fn deliver(seq: u64, mut v: Value) {
 }
 enum MediaRequest {
     Poll(Player),
+    History(Player),
+    Favorite(Player, u64, String, String),
     Mode(Player, u64, Mode),
 }
 
 fn media_reader() -> (
-    mpsc::SyncSender<MediaRequest>,
-    Receiver<(Player, u64, Value)>,
+    mpsc::SyncSender<(u32, MediaRequest)>,
+    Receiver<(u32,Player, u64, Value)>,
     std::thread::JoinHandle<()>,
 ) {
     let (request, work) = mpsc::sync_channel(1);
@@ -65,25 +67,33 @@ fn media_reader() -> (
         use windows::Win32::System::WinRT::{RoInitialize, RoUninitialize, RO_INIT_MULTITHREADED};
         let init = unsafe { RoInitialize(RO_INIT_MULTITHREADED) }.is_ok();
         let mut sm = Smtc::default();
+        let mut art = crate::smtc::CoverWorker::new();
         let client = Client::new();
         let mut fallback = (None::<bool>, None::<u8>);
         let mut refresh = Instant::now();
-        while let Ok(request) = work.recv() {
+        let mut last_epoch = None;
+        while let Ok((epoch,request)) = work.recv() {
             let player = match &request {
-                MediaRequest::Poll(p) | MediaRequest::Mode(p, ..) => *p,
+                MediaRequest::History(p) | MediaRequest::Favorite(p, ..) | MediaRequest::Poll(p) | MediaRequest::Mode(p, ..) => *p,
             };
-            if player != crate::radio::read().player() { continue; }
-            if player != sm.player {
+            if !crate::radio::current(player, epoch) { continue; }
+            if player != sm.player || last_epoch != Some(epoch) {
+                last_epoch = Some(epoch);
                 sm = Smtc::for_player(player);
                 fallback = (None, None);
                 refresh = Instant::now();
             }
             let mut probe = (false, false);
-            let client = client.as_ref().filter(|_| player == Player::Spotify);
+            let desktop = client.as_ref();
+            let client = desktop.filter(|_| player == Player::Spotify);
             let reply = match request {
+                MediaRequest::History(_) => {
+                    let Some((title,artist)) = sm.playing_track() else {continue};
+                    (0, json!({"recent":true,"title":title,"artist":artist,"playing":true}))
+                }
                 MediaRequest::Poll(_) => {
                     let sampled = Instant::now();
-                    let now = sm.now().map(|n| (sampled, n));
+                    let now = sm.now(&mut art).map(|n| (sampled, n));
                     let mut data = state(player, now.as_ref());
                     if client.is_some() && data["desktop"] == true {
                         probe = (data["shuffle"].is_null(), data["repeatMode"].is_null());
@@ -92,10 +102,15 @@ fn media_reader() -> (
                     }
                     (0, data)
                 }
+                MediaRequest::Favorite(_, seq, title, artist) => {
+                    let ok = !title.is_empty() && sm.track_matches(&title, &artist)
+                        && desktop.is_some_and(|ui| ui.favorite(player, epoch));
+                    (seq, json!({"favoriteResult":true,"ok":ok}))
+                }
                 MediaRequest::Mode(_, seq, mode) => {
                     refresh = Instant::now();
-                    let ok = client.is_some_and(|client| client.toggle(mode))
-                        || match mode {
+                    let ok = client.is_some_and(|client| client.toggle(mode,epoch))
+                        || crate::radio::current(player, epoch) && match mode {
                             Mode::Shuffle => sm.toggle_shuffle(),
                             Mode::Repeat => sm.cycle_repeat(),
                         } == Some(true);
@@ -109,7 +124,7 @@ fn media_reader() -> (
                     )
                 }
             };
-            if result.send((player, reply.0, reply.1)).is_err() {
+            if result.send((epoch,player, reply.0, reply.1)).is_err() {
                 break;
             }
             // Deliver the track first. Accessibility queries can take hundreds
@@ -120,6 +135,7 @@ fn media_reader() -> (
                 refresh = Instant::now() + Duration::from_secs(5);
             }
         }
+        drop(art);
         drop(sm);
         drop(client);
         if init {
@@ -148,6 +164,7 @@ fn state(player: Player, media: Option<&(Instant, Now)>) -> Value {
         state["title"] = json!(now.title);
         state["artist"] = json!(now.artist);
         state["cover"] = json!(now.cover);
+        state["tint"] = json!(now.tint);
         state["timing"] = json!(now.timing);
         state["duration"] = json!(duration);
         state["progress"] = json!((now.progress_ms + elapsed).clamp(0, duration));
@@ -159,6 +176,9 @@ fn state(player: Player, media: Option<&(Instant, Now)>) -> Value {
 }
 fn playback(sm: &mut Smtc, cmd: &str, data: &Value) {
     let seq = data["seq"].as_u64().unwrap_or_default();
+    if cmd == "pause" || (cmd == "toggle" && data["play"] != true) {
+        crate::radio::cancel_start();
+    }
     if crate::radio::needs_audio(cmd) {
         let radio = crate::radio::read();
         if !radio.can_play() {
@@ -227,6 +247,7 @@ fn run(rx: Receiver<String>) {
     let (sample_media, sampled, media_task) = media_reader();
     let (volume, levels, volume_task) = crate::volume::spawn();
     let _input = InputWorker::spawn();
+    let mut next_history = Instant::now() + Duration::from_secs(8);
     let mut tuning: Option<(u64, Instant)> = None;
     let mut selecting: Option<(Player, Instant)> = None;
     loop {
@@ -237,7 +258,7 @@ fn run(rx: Receiver<String>) {
                 player = radio.player();
                 media_controls = Smtc::for_player(player);
                 announce(player != requested);
-                let _ = sample_media.try_send(MediaRequest::Poll(player));
+                let _ = sample_media.try_send((crate::radio::epoch(),MediaRequest::Poll(player)));
             }
         } else if crate::radio::read().player() != player {
             // A delayed desktop call may finish after the phone's timeout.
@@ -245,13 +266,13 @@ fn run(rx: Receiver<String>) {
             media_controls = Smtc::for_player(player);
             announce(false);
         }
-        for crate::volume::Sample(source, seq, level, native) in levels.try_iter() {
-            if selecting.is_none() && player == source && source == crate::radio::read().player() {
+        for crate::volume::Sample(source, seq, level, native, epoch) in levels.try_iter() {
+            if selecting.is_none() && player == source && crate::radio::current(player, epoch) {
                 deliver(seq, json!({"volumeSample":true,"clientVolume":level,"nativeVolume":native}));
             }
         }
-        for (source, seq, reply) in sampled.try_iter() {
-            if selecting.is_none() && player == source {
+        for (epoch,source, seq, reply) in sampled.try_iter() {
+            if selecting.is_none() && player == source && crate::radio::current(player, epoch) {
                 deliver(seq, reply);
             }
         }
@@ -269,7 +290,14 @@ fn run(rx: Receiver<String>) {
                 tuning = None;
             }
         }
-        let raw = match rx.recv_timeout(Duration::from_millis(12)) {
+        if selecting.is_none() && Instant::now() >= next_history {
+            next_history = Instant::now() + Duration::from_secs(8);
+            let r = crate::radio::read();
+            if r.direct() || r.routed() {
+                let _ = sample_media.try_send((crate::radio::epoch(),MediaRequest::History(player)));
+            }
+        }
+        let raw = match rx.recv_timeout(Duration::from_millis(24)) {
             Ok(v) => v,
             Err(RecvTimeoutError::Disconnected) => break,
             Err(RecvTimeoutError::Timeout) => continue,
@@ -299,15 +327,32 @@ fn run(rx: Receiver<String>) {
             continue;
         }
         if selecting.is_none() && c["service"] == player.name() && crate::radio::read().enabled() {
+            if c["cmd"]=="state" { next_history=Instant::now()+Duration::from_secs(8); }
             if matches!(c["cmd"].as_str(), Some("state" | "volume_read" | "volume")) {
                 let seq = c["seq"].as_u64().unwrap_or_default();
                 let change = if c["cmd"] == "volume" {
                     c["value"].as_u64().map(|v| v.min(100) as u32)
                 } else { None };
-                let _ = volume.send(crate::volume::Request(player, seq, change));
+                let _ = volume.send(crate::volume::Request(player, seq, change, crate::radio::epoch()));
                 if c["cmd"] != "state" { continue; }
             }
-            if c["cmd"] == "select_player" {
+            if c["cmd"] == "preferences" {
+                crate::smtc::SCREEN.store(c["screen"] == true, std::sync::atomic::Ordering::Release);
+                if let Some(mask) = c["autoplay"].as_u64() { crate::radio::autoplay(mask as u32); }
+            } else if c["cmd"] == "detect" {
+                if crate::radio::read().duo() {
+                    if let Some(active) = media_controls.only_playing() {
+                        deliver(0, json!({"detected":active.name()}));
+                    }
+                }
+            } else if c["cmd"] == "favorite" {
+                let seq = c["seq"].as_u64().unwrap_or_default();
+                let req = MediaRequest::Favorite(player, seq, c["title"].as_str().unwrap_or("").into(),
+                    c["artist"].as_str().unwrap_or("").into());
+                if sample_media.try_send((crate::radio::epoch(),req)).is_err() {
+                    deliver(seq,json!({"favoriteResult":true,"ok":false}));
+                }
+            } else if c["cmd"] == "select_player" {
                 let Some(next) = c["value"].as_str().and_then(Player::parse) else {
                     announce(true);
                     continue;
@@ -337,13 +382,10 @@ fn run(rx: Receiver<String>) {
                     media_controls.pause();
                 }
                 if crate::radio::select_direct(direct) {
-                    let mut reply = json!({"outputDirect":direct});
-                    if direct && !radio.direct() && media_controls.play() != Some(true) {
-                        reply["msg"] = json!("Запустите плеер на ПК");
-                    }
-                    deliver(seq, reply);
+                    crate::radio::cancel_start();
+                    deliver(seq, json!({"outputDirect":direct}));
                 } else {
-                    deliver(seq, json!({"outputDirect":false,"msg":"Обновите Carbon VI в VODKA"}));
+                    deliver(seq, json!({"outputDirect":false,"msg":"Обновите мод Carbon VI"}));
                 }
             } else if matches!(c["cmd"].as_str(), Some("shuffle" | "repeat")) {
                 let seq = c["seq"].as_u64().unwrap_or_default();
@@ -353,7 +395,7 @@ fn run(rx: Receiver<String>) {
                     Mode::Repeat
                 };
                 if sample_media
-                    .try_send(MediaRequest::Mode(player, seq, mode))
+                    .try_send((crate::radio::epoch(), MediaRequest::Mode(player, seq, mode)))
                     .is_err()
                 {
                     deliver(
@@ -365,7 +407,7 @@ fn run(rx: Receiver<String>) {
                 if let Some(cmd) = c["cmd"].as_str().filter(|cmd| *cmd != "state") {
                     playback(&mut media_controls, cmd, &c);
                 }
-                let _ = sample_media.try_send(MediaRequest::Poll(player));
+                let _ = sample_media.try_send((crate::radio::epoch(),MediaRequest::Poll(player)));
             }
         }
     }

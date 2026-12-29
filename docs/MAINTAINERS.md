@@ -36,3 +36,7 @@ The build tests and packages Spotify, Yandex and Duo separately. The single-serv
 2. Select **This is a pre-release** while Carbon VI is in alpha.
 3. Attach the full and Light Windows x64 ZIPs, the source ZIP, and `SHA256SUMS.txt`.
 4. Verify the archive name and hashes, then review the release draft before publication.
+
+## Official VISE 1.2.1
+
+Pass the untouched [VISE Runner Bundle for Windows x64](https://github.com/letilav0/VISE/releases/tag/v1.2.1) to `-ViseBundle` to build the screen_rect edition. This path also needs Node.js with node:zlib crc32. The script validates the release SHA-256, copies the core, profiles, Luau runtime, libraries and notices, and generates sRGB textures. The legacy Phone Glass bundle still produces the original linear textures. Do not mix the two packages. The F8 fallback is available on screen_rect hosts only.

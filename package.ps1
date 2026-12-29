@@ -36,12 +36,20 @@ $lightChecksum | Set-Content -LiteralPath "$lightZip.sha256" -Encoding ascii
 if ($LightOnly) { return }
 
 if ($ViseBundle) {
-    if ((Get-FileHash -LiteralPath $ViseBundle).Hash -ne '0eaf0a7413d546b18dd31c8d89dbbf1aaeac02984e3ae8bdbc88538f84c0d513') {
+    $digest=(Get-FileHash -LiteralPath $ViseBundle).Hash
+    $stock=$digest -eq 'b874dc72a866b4664751e998f58dc87a9cf3fdd95afe233f6984e1f7f20348aa'
+    if (!$stock -and $digest -ne '0eaf0a7413d546b18dd31c8d89dbbf1aaeac02984e3ae8bdbc88538f84c0d513') {
         throw 'VISE bundle checksum mismatch'
     }
     $viseStage = Join-Path $staging 'VISE'
     Expand-Archive -LiteralPath $ViseBundle -DestinationPath $viseStage
     $runner = Join-Path $viseStage 'runner-files'
+    if ($stock) {
+        $runner = Join-Path $viseStage 'VISE-Runner-Bundle-1.2.1-windows-x64'
+        $screenArt = New-Item -ItemType Directory -Path (Join-Path $staging 'screen-art')
+        node tools/make-glass.mjs $screenArt.FullName
+        if ($LASTEXITCODE) {throw 'Screen texture generation failed'}
+    }
     foreach ($file in 'vise_core.dll','vise.ini','plugins/vise-luau.asi','scripts/lib/game_ui.luau','profiles/1.0.2.1.json','profiles/natives.1.0.2.1.json') {
         if (!(Test-Path -LiteralPath (Join-Path $runner $file) -PathType Leaf)) {throw "Missing VISE file $file"}
     }
@@ -64,7 +72,7 @@ $hashes = foreach ($edition in 'Spotify','Yandex','Duo') {
     New-Item -ItemType Directory -Force $data | Out-Null
     Copy-Item -LiteralPath (Join-Path $release 'carbon_radio.dll') -Destination (Join-Path $base 'CarbonVI.asi')
     Copy-Item -LiteralPath 'CarbonVI.toml' -Destination $data
-    Copy-Item -LiteralPath 'docs/INSTALL.md','CHANGELOG.md','LICENSE','licenses' -Destination $data -Recurse
+    Copy-Item -LiteralPath 'docs/INSTALL.md','tools/check-port.ps1','CHANGELOG.md','LICENSE','licenses' -Destination $data -Recurse
     New-Item -ItemType Directory -Force (Join-Path $data 'radio') | Out-Null
     Copy-Item -LiteralPath 'radio/NOTICE.md','radio/LICENSE' -Destination (Join-Path $data 'radio')
     Set-Content -LiteralPath (Join-Path $data 'player.enabled') -Encoding ASCII -Value "Carbon VI $version $edition"
@@ -79,18 +87,36 @@ $hashes = foreach ($edition in 'Spotify','Yandex','Duo') {
     Copy-Item -Path 'scripts/carbon_vi/lucide-*.png','scripts/carbon_vi/glass-*.png' -Destination $assets
     if ($ViseBundle) {
         # The ASI calls the public bootstrap API. Never ship the runner's XInput proxy.
-        foreach ($item in 'vise.ini','vise_core.dll','profiles') {
+        foreach ($item in 'vise_core.dll','profiles') {
             Copy-Item -LiteralPath (Join-Path $runner $item) -Destination $runtime -Recurse
         }
         Copy-Item -LiteralPath (Join-Path $runner 'plugins/vise-luau.asi') -Destination $plugins
         Copy-Item -LiteralPath (Join-Path $runner 'scripts/lib') -Destination $scripts -Recurse
-        $notices = Join-Path $data 'licenses/VISE-Phone-Glass'
-        New-Item -ItemType Directory -Force $notices | Out-Null
-        foreach ($item in 'licenses','source','README.md') {
-            Copy-Item -LiteralPath (Join-Path $viseStage $item) -Destination $notices -Recurse
+        if ($stock) {
+            foreach ($tool in 'Start-Suspect-VISE.cmd','Check-Suspect-VISE.cmd') {
+                $contents = [IO.File]::ReadAllText((Join-Path $PSScriptRoot "tools/$tool"))
+                [IO.File]::WriteAllText((Join-Path $data $tool), ($contents -replace "\r?\n","`r`n"), [Text.UTF8Encoding]::new($false))
+            }
+            # VISE Menu is the external HUD renderer in frame-generation mode.
+            Copy-Item -LiteralPath "$runner/plugins/vise-menu.asi" -Destination $plugins
+            Copy-Item -LiteralPath "$runner/plugins/locales" -Destination $plugins -Recurse
+            # Same minimal local configuration validated by the portable ASI.
+            $ini = @('[vise]','tick_hz = 60','log_level = info','enable_luau_watch = true','enable_overlay = true')
+            Set-Content -LiteralPath "$runtime/vise.ini" -Encoding ASCII -Value $ini
+            Copy-Item -Path "$($screenArt.FullName)/glass-*.png" -Destination $assets -Force
+            $notices = Join-Path $data 'licenses/VISE-1.2.1'
+            New-Item -ItemType Directory -Force $notices | Out-Null
+            Copy-Item -LiteralPath "$runner/licenses/VISE.txt","$runner/licenses/Luau.txt" -Destination $notices
+        } else {
+            Copy-Item -LiteralPath "$runner/vise.ini" -Destination $runtime
+            $notices = Join-Path $data 'licenses/VISE-Phone-Glass'
+            New-Item -ItemType Directory -Force $notices | Out-Null
+            foreach ($item in 'licenses','source','README.md') {
+                Copy-Item -LiteralPath (Join-Path $viseStage $item) -Destination $notices -Recurse
+            }
         }
     }
-    $name=if ($ViseBundle) { "Carbon-VI-v$version-$edition-Portable-Windows-x64.zip" } else { "Carbon-VI-v$version-$edition-Windows-x64-Core.zip" }
+    $name=if ($stock) { "Carbon-VI-v$version-$edition-VISE-1.2.1-Windows-x64.zip" } elseif ($ViseBundle) { "Carbon-VI-v$version-$edition-Portable-Windows-x64.zip" } else { "Carbon-VI-v$version-$edition-Windows-x64-Core.zip" }
     $zip=Join-Path $Artifacts $name
     Compress-Archive -Path "$base/*" -DestinationPath $zip -Force
     $h=(Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()

@@ -77,7 +77,7 @@ for(const warm of [false,true]){
     let c=field(x,y)
     c=panel(x,y,c,195,57,310,64,32)
     c=panel(x,y,c,440,57,64,64,32)
-    c=panel(x,y,c,256,312,408,408,40,true)
+    c=panel(x,y,c,256,312,432,432,36,true)
     c=panel(x,y,c,256,758,456,122,61)
     return panel(x,y,c,256,958,432,72,36)
   })

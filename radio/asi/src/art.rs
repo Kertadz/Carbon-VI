@@ -20,11 +20,48 @@ const FETCH_AT: [Duration; 9] = [Duration::ZERO, Duration::from_millis(400), Dur
     Duration::from_millis(1200), Duration::from_millis(1600), Duration::from_millis(2000), Duration::from_millis(3000),
     Duration::from_millis(4500), Duration::from_secs(6)];
 /// Thumbnails bigger than this are not decoded (Spotify's are about 300x300 JPEGs, tens of KB).
-const MAX_STREAM: u64 = 16 << 20;
-const MAX_SIDE: u32 = 8192;
+const MAX_STREAM: u64 = 4 << 20;
+const MAX_SIDE: u32 = 4096;
 const SIDE: u32 = crate::icon::W as u32;
 
+use std::sync::mpsc;
+
+type Image = Option<Option<(u64,Vec<u8>)>>;
+struct Decoder {
+    jobs: Option<mpsc::SyncSender<(u64,Props,Option<u64>,bool)>>,
+    results: mpsc::Receiver<(u64,Result<Image,String>,bool)>,
+    task: Option<std::thread::JoinHandle<()>>,
+}
+impl Decoder {
+    fn new() -> Self {
+        let (jobs,work) = mpsc::sync_channel::<(u64,Props,Option<u64>,bool)>(1);
+        let (out,results) = mpsc::sync_channel(2);
+        let task = std::thread::spawn(move || {
+            use windows::Win32::System::Com::{CoInitializeEx,CoUninitialize,COINIT_MULTITHREADED};
+            let initialized = unsafe { CoInitializeEx(None,COINIT_MULTITHREADED) }.is_ok();
+            while let Ok((id,props,shown,last)) = work.recv() {
+                let image = thumbnail(&props).and_then(|t| match t {
+                    None => Ok(None),
+                    Some((raw,_)) if shown == Some(raw) => Ok(Some(None)),
+                    Some((raw,stream)) => Ok(decode(&stream,true)?.map(|px| Some((raw,px)))),
+                }).map_err(|e| e.to_string());
+                let _ = out.try_send((id,image,last));
+            }
+            if initialized { unsafe { CoUninitialize() } }
+        });
+        Self {jobs:Some(jobs),results,task:Some(task)}
+    }
+}
+impl Drop for Decoder {
+    fn drop(&mut self) {
+        self.jobs.take();
+        if let Some(task) = self.task.take() { let _ = task.join(); }
+    }
+}
+
 pub struct Art {
+    revision: u64,
+    decoder: Option<Decoder>,
     on: bool,
     key: String,
     started: Option<Instant>,
@@ -36,10 +73,11 @@ pub struct Art {
 impl Art {
     pub fn new(on: bool) -> Self {
         if on { log("art: album_art = true: the wheel icon shows the song's album cover"); }
-        Art { on, key: String::new(), started: None, next: 0, last_err: String::new(), decoded: None }
+        Art { revision:0, decoder: on.then(Decoder::new), on, key: String::new(), started: None, next: 0, last_err: String::new(), decoded: None }
     }
 
     pub fn clear(&mut self) {
+        self.revision = self.revision.wrapping_add(1);
         self.key.clear();
         self.started = None;
         self.decoded = None;
@@ -64,6 +102,24 @@ impl Art {
             self.started = Some(Instant::now());
             self.next = 0;
         }
+        let Some(decoder) = &self.decoder else { return };
+        for (id, result, last) in decoder.results.try_iter() {
+            if id != self.revision { continue; }
+            match result {
+                Ok(Some(Some((raw,px)))) => {
+                    let h = hash(&px);
+                    self.decoded = Some((raw,h));
+                    if crate::icon::art_target() != Some(h) { crate::icon::show_art(Some((h,px))); }
+                }
+                Ok(Some(None)) => {}
+                other => {
+                    if let Err(e) = other {
+                        if self.last_err != e { log(&format!("art: cover not read: {e}")); self.last_err = e; }
+                    }
+                    if last && crate::icon::art_target().is_some() { crate::icon::show_art(None); }
+                }
+            }
+        }
         let Some(start) = self.started else { return };
         if self.next >= FETCH_AT.len() {
             // Recover from delayed artwork without polling the thumbnail every tick.
@@ -74,30 +130,9 @@ impl Art {
         // skip reads that are already late (a stalled tick): one read now stands for them
         while self.next + 1 < FETCH_AT.len() && start.elapsed() >= FETCH_AT[self.next + 1] { self.next += 1; }
         let last = self.next + 1 == FETCH_AT.len();
-        self.next += 1;
-        // compared with what the wheel shows or is about to (icon.rs): a cover it could not make is asked for again
-        let none = |last: bool| if last && crate::icon::art_target().is_some() { crate::icon::show_art(None); };
-        let r = thumbnail(props).and_then(|t| match t {
-            None => Ok(None),
-            Some((raw, stream)) => {
-                // the same bytes as the last decode, and that cover on the wheel: nothing to do
-                if self.decoded.is_some_and(|(r, p)| r == raw && crate::icon::art_target() == Some(p)) { return Ok(Some(None)); }
-                Ok(decode(&stream, true)?.map(|px| Some((raw, px))))
-            }
-        });
-        match r {
-            Ok(Some(Some((raw, px)))) => {
-                let h = hash(&px);
-                self.decoded = Some((raw, h));
-                if crate::icon::art_target() != Some(h) { crate::icon::show_art(Some((h, px))); }
-            }
-            Ok(Some(None)) => {}
-            Ok(None) => none(last),
-            Err(e) => {
-                let s = format!("{e}");
-                if s != self.last_err { log(&format!("art: cover not read: {s}")); self.last_err = s; }
-                none(last);
-            }
+        let shown = self.decoded.filter(|(_,h)| crate::icon::art_target() == Some(*h)).map(|(raw,_)| raw);
+        if decoder.jobs.as_ref().is_some_and(|tx| tx.try_send((self.revision,props.clone(),shown,last)).is_ok()) {
+            self.next += 1;
         }
     }
 }
@@ -111,6 +146,7 @@ fn thumbnail(props: &Props) -> windows::core::Result<Option<(u64, IRandomAccessS
     if size > MAX_STREAM { return Err(windows::core::Error::new(windows::core::HRESULT(0x8007000Eu32 as i32), "thumbnail too big")); }
     let reader = DataReader::CreateDataReader(&stream.GetInputStreamAt(0)?)?;
     let n = reader.LoadAsync(size as u32)?.join()?;
+    if u64::from(n) != size { return Ok(None); }
     let mut bytes = vec![0u8; n as usize];
     reader.ReadBytes(&mut bytes)?;
     let _ = reader.DetachStream(); // the reader must not close the stream when it goes

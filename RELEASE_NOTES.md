@@ -1,15 +1,17 @@
 ## Русский
 
-**Carbon VI 1.1.0** добавляет Яндекс Музыку, интерфейс Liquid Glass и общий регулятор громкости для режимов «Радио» и «Напрямую».
+Carbon VI 1.2.0 повторно подключает радио при потере аудиопакетов, проверяет громкость в приложении и загружает обложки в фоне. Появились три темы и таймер сна. «Напрямую» сохраняет паузу, а Duo может следовать за активным плеером. Для Suspect поддержана общая папка модов. Проверка в игре ещё нужна.
 
 ### Выберите одну сборку для Windows x64
 
 | Сборка | Возможности |
 | --- | --- |
-| [Duo](https://github.com/Kertadz/Carbon-VI/releases/download/v1.1.0/Carbon-VI-v1.1.0-Duo-Portable-Windows-x64.zip) | Spotify и Яндекс Музыка. Выберите название сервиса над обложкой, чтобы переключиться. |
-| [Spotify](https://github.com/Kertadz/Carbon-VI/releases/download/v1.1.0/Carbon-VI-v1.1.0-Spotify-Portable-Windows-x64.zip) | Полный плеер только для Spotify Desktop. |
-| [Яндекс Музыка](https://github.com/Kertadz/Carbon-VI/releases/download/v1.1.0/Carbon-VI-v1.1.0-Yandex-Portable-Windows-x64.zip) | Полный плеер для настольной Яндекс Музыки. Поддержка экспериментальная. |
-| [Light](https://github.com/Kertadz/Carbon-VI/releases/download/v1.1.0/Carbon-VI-v1.1.0-Windows-x64-Light.zip) | Радио для уже запущенного Spotify без телефона и VISE. |
+| [Duo](https://github.com/Kertadz/Carbon-VI/releases/download/v1.2.0/Carbon-VI-v1.2.0-Duo-Portable-Windows-x64.zip) | Spotify и Яндекс Музыка. Выберите название сервиса над обложкой, чтобы переключиться. |
+| [Spotify](https://github.com/Kertadz/Carbon-VI/releases/download/v1.2.0/Carbon-VI-v1.2.0-Spotify-Portable-Windows-x64.zip) | Полный плеер только для Spotify Desktop. |
+| [Яндекс Музыка](https://github.com/Kertadz/Carbon-VI/releases/download/v1.2.0/Carbon-VI-v1.2.0-Yandex-Portable-Windows-x64.zip) | Полный плеер для настольной Яндекс Музыки. Поддержка экспериментальная. |
+| [Light](https://github.com/Kertadz/Carbon-VI/releases/download/v1.2.0/Carbon-VI-v1.2.0-Windows-x64-Light.zip) | Радио для уже запущенного Spotify без телефона и VISE. |
+
+Для Suspect Classic есть отдельная сборка [Duo с VISE 1.2.1](https://github.com/Kertadz/Carbon-VI/releases/download/v1.2.0/Carbon-VI-v1.2.0-Duo-VISE-1.2.1-Windows-x64.zip). Если телефон недоступен, нажмите F8, чтобы открыть или закрыть плеер. Исправление штатной иконки предложено в [Suspect PR #110](https://github.com/DKSus17/Suspect/pull/110). При обновлении выберите один архив. В версии 1.2.0 отслеживание пикселей удалено.
 
 ### Что изменилось
 
@@ -20,13 +22,15 @@
 
 Перед обновлением закройте игру и сохраните настройки. Распакуйте одну сборку Portable в **VODKA → Моды → Открыть папку модов** и включите `CarbonVI.asi`. Если уже запущен другой VISE, встроенный телефон пропустит запуск.
 
-[Установка и диагностика](https://github.com/Kertadz/Carbon-VI/blob/v1.1.0/docs/INSTALL.md#русский) · [Инструкция для Light](https://github.com/Kertadz/Carbon-VI/blob/v1.1.0/docs/INSTALL-LIGHT.md#русский)
+[Установка и диагностика](https://github.com/Kertadz/Carbon-VI/blob/v1.2.0/docs/INSTALL.md#русский) · [Инструкция для Light](https://github.com/Kertadz/Carbon-VI/blob/v1.2.0/docs/INSTALL-LIGHT.md#русский)
 
-![Интерфейс Liquid Glass на тестовых данных](https://raw.githubusercontent.com/Kertadz/Carbon-VI/v1.1.0/docs/media/phone-preview.png)
+![Интерфейс Liquid Glass на тестовых данных](https://raw.githubusercontent.com/Kertadz/Carbon-VI/v1.2.0/docs/media/phone-preview.png)
 
 ## English
 
-**Carbon VI 1.1.0** adds Yandex Music, a Liquid Glass phone interface and one volume control for Radio and Direct.
+Carbon VI 1.2.0 adds bounded radio reconnection, desktop volume read-back, background artwork decoding, three themes and a sleep timer. Switching to Direct preserves a paused track. Duo can follow the only playing desktop service. Suspect support covers its shared mods layout. In-game verification is pending.
+
+For Suspect Classic, try [Duo with VISE 1.2.1](https://github.com/Kertadz/Carbon-VI/releases/download/v1.2.0/Carbon-VI-v1.2.0-Duo-VISE-1.2.1-Windows-x64.zip). F8 toggles the player if the phone grid is unavailable. The native icon fix is proposed in [Suspect PR #110](https://github.com/DKSus17/Suspect/pull/110). This release removes pixel tracking.
 
 Choose one Windows x64 package from the table above. **Duo** switches between Spotify and Yandex Music from the service name above the cover. **Spotify** and **Yandex** each support one desktop app. Yandex Music support is experimental. **Light** routes Spotify Desktop audio without the phone or VISE.
 
@@ -37,8 +41,6 @@ Choose one Windows x64 package from the table above. **Duo** switches between Sp
 
 Close the game and back up your settings. Extract one Portable ZIP into **VODKA → Mods → Open mods folder** and enable `CarbonVI.asi`. The built-in phone skips startup if a separate VISE runtime is already loaded.
 
-[Installation and troubleshooting](https://github.com/Kertadz/Carbon-VI/blob/v1.1.0/docs/INSTALL.md#english) · [Light guide](https://github.com/Kertadz/Carbon-VI/blob/v1.1.0/docs/INSTALL-LIGHT.md#english) · [SHA-256](https://github.com/Kertadz/Carbon-VI/releases/download/v1.1.0/SHA256SUMS.txt)
+[Installation and troubleshooting](https://github.com/Kertadz/Carbon-VI/blob/v1.2.0/docs/INSTALL.md#english) · [Light guide](https://github.com/Kertadz/Carbon-VI/blob/v1.2.0/docs/INSTALL-LIGHT.md#english) · [SHA-256](https://github.com/Kertadz/Carbon-VI/releases/download/v1.2.0/SHA256SUMS.txt)
 
 [GitHub Issues](https://github.com/Kertadz/Carbon-VI/issues) · [Telegram @kertadz](https://t.me/kertadz)
-
-При поддержке [UltraVPN](https://UltraVPN.uk) для пользователей из России. [Telegram спонсора](https://ultraprovpnbot.t.me)

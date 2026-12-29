@@ -29,7 +29,7 @@ use windows_sys::Win32::System::Threading::WaitForSingleObject;
 static STOP: AtomicBool = AtomicBool::new(false);
 /// After the player leaves our station Spotify plays on (lowered, inaudible) this long before it is paused. Short: the
 /// song moves on unheard meanwhile (30 s skipped half a minute of a song each time the wheel passed the station).
-const GRACE: Duration = Duration::from_secs(5);
+const GRACE: Duration = Duration::from_millis(1500);
 /// Keep desktop audio low during a slow or rejected pause, but always release the mixer.
 const PAUSE_RETRY: Duration = Duration::from_secs(3);
 
@@ -202,7 +202,36 @@ fn status_name(s: Status) -> &'static str {
     match s.0 { 0 => "closed", 1 => "opened", 2 => "changing", 3 => "stopped", 4 => "playing", 5 => "paused", _ => "?" }
 }
 
+static CANCEL_START: AtomicBool = AtomicBool::new(false);
+#[no_mangle]
+pub extern "system" fn carbon_vi_cancel_start() {
+    CANCEL_START.store(true, Ordering::Release);
+    if let Ok(mut request) = MANUAL_PLAY.lock() { *request = None; }
+}
+
+#[derive(Default)]
+struct StartupBudget(u64);
+impl StartupBudget {
+    fn timeout(&self) -> Duration {
+        Duration::from_millis(if self.0 == 0 { 1250 } else { (self.0 * 2 + 300).clamp(850, 2200) })
+    }
+    fn observe(&mut self, elapsed: Duration) {
+        self.0 = elapsed.as_millis().clamp(1, 2200) as u64;
+    }
+}
+#[test]
+fn startup_budget_adapts_within_limits() {
+    let mut budget = StartupBudget::default();
+    for (sample, expected) in [(50,850),(650,1600),(2300,2200)] {
+        budget.observe(Duration::from_millis(sample));
+        assert_eq!(budget.timeout(), Duration::from_millis(expected));
+    }
+}
+
 struct Link {
+    budget: StartupBudget,
+    metadata_due: Option<Instant>,
+    reconnect_since: Option<Instant>,
     vol: crate::inject::SpotifyVolume,
     last_stats: Instant,
     playback: RadioPlayback,
@@ -344,7 +373,7 @@ fn run_full() {
     let toml = std::fs::read_to_string(crate::data_dir().join("CarbonVI.toml")).unwrap_or_default();
     let lufs = toml_num(&toml, "local_files_lufs").filter(|v| (-30.0..=-5.0).contains(v)).unwrap_or(-14.0);
     let loud = crate::loud::Loud::new(false, lufs);
-    let mut l = Link { vol: crate::inject::SpotifyVolume::new(), last_stats: Instant::now(), playback: RadioPlayback::default(), start: RadioStart::default(), last_want: false, last_direct: false,
+    let mut l = Link { budget: StartupBudget::default(), metadata_due: None, reconnect_since: None, vol: crate::inject::SpotifyVolume::new(), last_stats: Instant::now(), playback: RadioPlayback::default(), start: RadioStart::default(), last_want: false, last_direct: false,
                        last_playing: false, mgr: None, next_mgr_try: Instant::now(), last_state: String::new(),
                        last_song: (String::new(), String::new()), last_err: String::new(),
                        artists: crate::artists::Artists::new(), raw: (String::new(), String::new(), String::new(), -2), all: None, read_since: None,
@@ -354,6 +383,7 @@ fn run_full() {
                        art: crate::art::Art::new(toml_bool(&toml, "album_art").unwrap_or(true)), diag: crate::diag::Diag::new() };
     if l.loud.is_on() { crate::files::start(l.loud.file_keys()); } // local files measured before they play
     crate::pad::start();
+    let diagnostics = toml_bool(&toml,"diagnostics") == Some(true);
     let world = toml_bool(&toml, "world_radios").unwrap_or(false);
     WORLD_RADIOS.store(world, Ordering::Relaxed);
     log(if world { "link: world_radios = true: radios in the world tuned to the station play Spotify too" }
@@ -371,7 +401,7 @@ fn run_full() {
             l.mgr = None; // ask for the manager again
         }
         // issue #11's diagnostics: after the tick, so a slow look into Spotify never holds up its controls
-        if toml_bool(&toml,"diagnostics")==Some(true) { l.diag.tick(&mut l.artists); }
+        if diagnostics { l.diag.tick(&mut l.artists); }
         // next full tick in 0.25 s (a new song is seen within that), or at once when the player tunes to / away from our
         // station, when a new song's artists are due to be asked for again, or when its cover is due to be read
         for _ in 0..5 {
@@ -379,7 +409,7 @@ fn run_full() {
             std::thread::sleep(Duration::from_millis(50));
             if MANUAL_PLAY.lock().is_ok_and(|r| r.is_some()) || crate::carbon::direct() != l.last_direct
                 || (!l.last_direct && want_now() != l.last_want)
-                || l.read_due() || l.art.due() { break; }
+                || ((l.last_want || l.last_direct) && (l.read_due() || l.art.due())) { break; }
         }
     }
     // Pause the radio session before restoring its desktop volume on unload.
@@ -514,6 +544,9 @@ impl Link {
         if !self.vol.release_player() { return; }
         ROUTED.store(false, Ordering::Release);
         self.start = RadioStart::default();
+        self.budget = StartupBudget::default();
+        self.metadata_due = None;
+        self.reconnect_since = None;
         crate::inject::discard_radio();
         crate::carbon::activate(source);
         self.vol = crate::inject::SpotifyVolume::new();
@@ -573,6 +606,7 @@ impl Link {
         PLAYER_SELECTED.store(by_radio, Ordering::Release);
         let direct = crate::carbon::direct();
         let entering_direct = direct && !self.last_direct;
+        let returning = !direct && self.last_direct;
         self.last_direct = direct;
         let want = radio_want && !direct;
         let inj = crate::inject::installed() && crate::beat::available();
@@ -580,7 +614,19 @@ impl Link {
         let grace = leaving == RadioExit::Grace;
         let was_want = self.last_want;
         self.last_want = want;
-        self.vol.tick(want && inj, leaving != RadioExit::Idle, self.last_playing, entering_direct);
+        // Keep the saved attenuation through a short capture restart. Releasing
+        // it immediately would leak the selected stream to desktop output.
+        let reconnecting = if want && !inj && self.playback.owned {
+            let since = self.reconnect_since.get_or_insert_with(Instant::now);
+            if since.elapsed() >= Duration::from_secs(4) {
+                if self.pause_spotify().is_ok() { self.playback.owned = false; }
+            }
+            self.playback.owned
+        } else {
+            self.reconnect_since = None;
+            false
+        };
+        self.vol.tick(want && inj, reconnecting || leaving != RadioExit::Idle, self.last_playing, entering_direct);
         self.vol.mixer_tick();
         let source = crate::carbon::generation();
         if let Ok(mut slot) = MANUAL_PLAY.lock() {
@@ -589,6 +635,9 @@ impl Link {
         let routed = want && inj && crate::inject::feeding();
         ROUTED.store(routed, Ordering::Release);
         self.start.tune(want, was_want);
+        if CANCEL_START.swap(false, Ordering::AcqRel) || returning || !crate::carbon::autoplay() {
+            self.start.accepted();
+        }
         self.loud.file_measured(crate::files::take_done()); // local files measured from their files (files.rs)
         let early = songs::EARLY.load(Ordering::Relaxed);
         if early != self.last_early {
@@ -629,6 +678,8 @@ impl Link {
         }
         let Some((s, status)) = spotify else {
             self.last_playing = false;
+            crate::beat::expect_packets(false);
+            self.metadata_due = None;
             if !self.raw.0.is_empty() {
                 self.raw = Default::default();
                 self.all = None;
@@ -641,11 +692,13 @@ impl Link {
             return Ok(());
         };
         let playing = status == Status::Playing;
+        let was_playing = self.last_playing;
         self.last_playing = playing;
+        crate::beat::expect_packets(playing && routed);
         crate::dance::MUSIC.store(playing && !direct, Ordering::Relaxed);
         // spotify_phone patch: start Spotify only when the player tunes in (earbuds on, car radio on the station);
         // after that a pause from the in-game phone app stays a pause instead of being undone every 0.5 s
-        if crate::carbon::direct() != direct { return Ok(()); }
+        if crate::carbon::direct() != direct || crate::carbon::switching() { return Ok(()); }
         if status != Status::Changing {
             self.playback.observe(routed, playing);
         }
@@ -657,10 +710,14 @@ impl Link {
             if s.TryPlayAsync()?.join()? {
                 self.playback.owned = true;
                 log("audio: starting paused player to acquire its first audio session");
-                let until = Instant::now() + Duration::from_millis(850);
+                let began = Instant::now();
+                let until = began + self.budget.timeout();
                 while Instant::now() < until && !STOP.load(Ordering::Acquire)
+                    && !crate::carbon::switching() && !CANCEL_START.load(Ordering::Acquire)
+                    && source == crate::carbon::generation()
                     && !crate::carbon::direct() && crate::beat::available() && want_now() {
                     if self.vol.acquire_session() {
+                        self.budget.observe(began.elapsed());
                         ROUTED.store(true, Ordering::Release);
                         log("audio: radio connected after first Play");
                         return Ok(());
@@ -668,6 +725,7 @@ impl Link {
                     std::thread::sleep(Duration::from_millis(15));
                 }
                 if !crate::carbon::direct() {
+                    self.budget.observe(began.elapsed());
                     log("audio: no safe radio route, pausing player");
                     for _ in 0..3 {
                         if crate::carbon::direct() { break; }
@@ -681,7 +739,7 @@ impl Link {
             }
         } else if (manual && routed && idle)
             || self.start.due(routed && crate::inject::feeding(), status, Instant::now()) {
-            if want_now() && !crate::carbon::direct() && s.TryPlayAsync()?.join()? {
+            if want_now() && !CANCEL_START.load(Ordering::Acquire) && !crate::carbon::direct() && s.TryPlayAsync()?.join()? {
                 self.start.accepted();
                 self.playback.owned = true;
             }
@@ -691,6 +749,11 @@ impl Link {
             }
         }
         // A missing title or slow artwork lookup must not delay the pause on exit.
+        // Keep transport responsive even when nobody needs frequent song metadata.
+        if !want && !direct && was_playing == playing && self.metadata_due.is_some_and(|t| Instant::now() < t) {
+            return Ok(());
+        }
+        self.metadata_due = Some(Instant::now() + Duration::from_millis(if playing { 900 } else { 2000 }));
         let props = s.TryGetMediaPropertiesAsync()?.join()?;
         let title = props.Title()?.to_string();
         let artist = props.Artist()?.to_string();
@@ -885,7 +948,7 @@ pub fn split_features(title: &str) -> (String, Vec<String>) {
 }
 
 /// `key = true` / `key = false` (any spacing and case, `#` comments) in CarbonVI.toml; None = not set.
-fn toml_bool(toml: &str, key: &str) -> Option<bool> {
+pub(crate) fn toml_bool(toml: &str, key: &str) -> Option<bool> {
     match toml_value(toml, key)?.as_str() { "true" => Some(true), "false" => Some(false), _ => None }
 }
 

@@ -70,6 +70,9 @@ fn start(data: &Path) -> io::Result<()> {
         if !GetModuleHandleW(windows_sys::w!("vise_core.dll")).is_null() {
             return Err(io::Error::other("Another VISE runtime is active. Portable phone disabled."));
         }
+        // VISE may already be writing if a different mod started it. Only
+        // rotate our packaged runtime's log before the first bootstrap.
+        let _ = crate::rotate(&root.join("vise.log"));
         let core = LoadLibraryExW(dll.as_ptr(), std::ptr::null_mut(),
             LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32);
         if core.is_null() {

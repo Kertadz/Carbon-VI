@@ -19,6 +19,24 @@ The target is Windows 11 x64 with VODKA 0.9.0 and GTA VI Xbox build 1.0.2.1. Oth
 
 Close the game. Back up `mods/CarbonVI/CarbonVI.toml` and `mods/CarbonVI/VISE/scripts/.data/` before replacing the package. Older releases used `mods/CarbonVI.toml`. Transfer those preferences manually if needed. Old launcher files are left untouched. If another VISE is already loaded, the portable phone skips startup. Disable the older loader only if no other mod needs it. To remove a clean portable installation, close the game and remove just the two entries from step 2.
 
+### Suspect and other ASI hosts
+
+[Suspect's Mods guide](https://github.com/DKSus17/Suspect/blob/main/docs/INSTALLATION.md#mods) describes the shared directory for Classic and Native. Use the actual Mods folder in the selected data directory, normally `%LOCALAPPDATA%\Suspect\mods`. Extract one Portable ZIP there. Enable only the top-level CarbonVI.asi. A second VISE, an older radio or another Carbon VI edition can conflict. Keep version directories free of duplicates.
+
+For another port use its existing x64 ASI directory. A read-only layout report is available with `./CarbonVI/check-port.ps1` from mods in PowerShell. Use `-Path` for a custom data root or exact mods folder, or `-Suspect` for the default. File checks cannot certify audio, input, or Phone Glass. Unknown builds have no radio support. To override input locally, place a compatible bindings.ini inside mods/CarbonVI.
+
+### Official VISE 1.2.1 packages
+
+The ZIP marked VISE-1.2.1 uses the official calibrated phone rectangle instead of the custom 3D Phone Glass extension. If the launcher cannot display the icon, press F8 to open the player and F8 to close it. Keep the included vise-menu.asi enabled for external HUD rendering with frame generation. Keep one VISE runtime active.
+
+**Suspect Classic 3.1.0 and VISE 1.2.1.** If the latest Suspect log reports `SUSPECT_TTAS_SPINFIX active` and VISE reports `signature mismatch phone.lock`, close the game and launcher completely. With Classic selected and `Suspect-Launcher.exe` on your desktop, try `mods/CarbonVI/Start-Suspect-VISE.cmd`. It requests `SUSPECT_TTAS_SPINFIX=0` for that launcher session only. The launcher may override it. This can affect CPU performance. Once the game loads, run `Check-Suspect-VISE.cmd` and check the log timestamp. READY means the phone app was registered. Use the usual shortcut to go back to normal after quitting both processes.
+
+### Settings in 1.2.0
+
+- My music shows up to 15 recent songs per service in this session. The list is read-only. Add to favorites requires an explicit add action on the desktop playback bar.
+- Playback has autoplay and a 15–90 minute timer. The timer pauses the selected service even with the phone closed, while the mod is running. Duo can follow a single recognized playing service. Manual selection overrides it for 30 seconds.
+- Themes, animations, Direct permission and autoplay are stored per service. When available, the actual player volume wins. Detailed Carbon VI logging requires diagnostics = true. Rotation keeps one previous log at 512 KiB. VISE logs rotate on startup.
+
 ### Desktop players
 
 Use Spotify Desktop or the [Yandex Music desktop app](https://music.yandex.ru/download/). Choose playlists in the desktop app. The phone uses the Windows media session. Yandex support is experimental. Browser tabs are unsupported. Check the Windows media panel if playback controls or artwork are missing. Seek, shuffle and repeat depend on the app. Duo remembers your choice in `CarbonVI/player.txt`. Only one service plays through Carbon VI at a time.
@@ -48,6 +66,24 @@ Report issues to [Kertadz on Telegram](https://t.me/kertadz) or through [GitHub 
 4. Запустите плеер на ПК, войдите в аккаунт и включите любой трек. В Duo выберите название сервиса над обложкой и подтвердите смену. С кнопки воспроизведения нажмите ↑ дважды и подтвердите. Список сервисов остался в **Настройки → Источник музыки**. Для радио или наушников выберите **Carbon VI** в колесе станций.
 
 Carbon VI хранит настройки, журналы, данные восстановления громкости и кэш телефона в `mods/CarbonVI/`. Мод не устанавливает прокси XInput и не копирует файлы в корень VODKA. У Windows, лаунчера и настольных плееров остаются собственные файлы.
+
+### Suspect и другие порты
+
+В [документации Suspect](https://github.com/DKSus17/Suspect/blob/main/docs/INSTALLATION.md#mods) указана общая папка для Classic и Native. Распакуйте одну сборку Portable в mods выбранного каталога данных, обычно `%LOCALAPPDATA%\Suspect\mods`. Включите только верхний CarbonVI.asi. Проверьте, нет ли второго VISE, старого Spotify Radio или копии мода внутри папок отдельных версий.
+
+На других портах используйте штатную папку модов ASI x64. Для проверки запустите в PowerShell из папки mods команду `./CarbonVI/check-port.ps1`. Параметр `-Path` задаёт папку данных или точную папку mods, а `-Suspect` выбирает стандартный путь. Проверка только читает файлы. Звук и интерфейс проверяются отдельно в игре. Для собственных клавиш можно положить совместимый bindings.ini в mods/CarbonVI.
+
+### Комплекты с официальной VISE 1.2.1
+
+В сборках с пометкой VISE-1.2.1 плеер рисуется в области экрана телефона, которую задаёт VISE. Эта область может не совпадать с наклоном 3D-модели. Если иконка недоступна, F8 открывает и закрывает отдельную панель плеера. При генерации кадров для показа плеера нужен вложенный компонент vise-menu.asi. Одновременно должен работать один экземпляр VISE.
+
+**Suspect Classic 3.1.0 и VISE 1.2.1.** Если в свежем логе Suspect есть `SUSPECT_TTAS_SPINFIX active`, а в VISE есть `signature mismatch phone.lock`, полностью закрой игру и лаунчер. Выбери Classic заранее. Если `Suspect-Launcher.exe` лежит на рабочем столе, попробуй `mods/CarbonVI/Start-Suspect-VISE.cmd`. Этот способ передаёт `SUSPECT_TTAS_SPINFIX=0` только на время запуска лаунчера. Лаунчер может проигнорировать параметр. Отключение оптимизации может повлиять на производительность процессора. После загрузки игры открой `Check-Suspect-VISE.cmd` и проверь время лога. READY означает, что приложение зарегистрировано. Для возврата к обычному режиму закрой игру и лаунчер, затем используй привычный ярлык.
+
+### Настройки в 1.2.0
+
+- В «Моей музыке» доступны последние 15 треков каждого сервиса за сеанс. Историю можно просматривать. Для добавления в избранное плеер должен предоставлять отдельную команду добавления на панели текущего трека.
+- В «Воспроизведении» есть автозапуск, таймер на 15–90 минут и автовыбор в Duo. Таймер ставит текущий плеер на паузу при закрытом телефоне, пока работает мод. Автовыбор срабатывает, когда играет один распознанный сервис. Выбор вручную имеет приоритет 30 секунд.
+- Тема, анимации, разрешение прямого режима и автозапуск хранятся отдельно для каждого сервиса. При синхронизации приоритет у громкости в плеере. Для подробного журнала включите diagnostics = true. После 512 КиБ сохраняется одна предыдущая копия журнала. Журнал VISE проверяется при запуске.
 
 Целевая конфигурация включает Windows 11 x64, VODKA 0.9.0 и GTA VI Xbox 1.0.2.1. Для других портов нужен нативный загрузчик ASI и та же сборка игры. Совместимость с ними не проверена.
 

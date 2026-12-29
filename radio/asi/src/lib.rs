@@ -83,6 +83,9 @@ fn init_data() -> bool {
             if !m.is_file() || m.file_attributes() & 0x400 != 0 { return false; }
         }
     }
+    let verbose = std::fs::read_to_string(data.join("CarbonVI.toml")).ok()
+        .and_then(|cfg| link::toml_bool(&cfg, "diagnostics")).unwrap_or(false);
+    VERBOSE.store(verbose, Ordering::Relaxed);
     MOD_DATA.get_or_init(|| data);
     true
 }
@@ -91,9 +94,42 @@ pub fn data_dir() -> std::path::PathBuf {
     MOD_DATA.get().expect("mod directory checked before worker startup").clone()
 }
 
+static VERBOSE: AtomicBool = AtomicBool::new(false);
+static LOG_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+fn brief(msg: &str) -> bool {
+    if msg.starts_with("link: song text") || msg.starts_with("link: ours=") { return false; }
+    msg.starts_with("Carbon VI") || msg.starts_with("audio:") ||
+        { let lower = msg.to_ascii_lowercase(); ["error","failed","cannot","could not","warning","panic","another vi_radio","unsupported"]
+            .iter().any(|key| lower.contains(key)) }
+}
+
+fn rotate(path: &std::path::Path) -> bool {
+    use std::os::windows::fs::MetadataExt;
+    let Ok(meta) = std::fs::symlink_metadata(path) else { return true };
+    if !meta.is_file() || meta.file_attributes() & 0x400 != 0 { return false; }
+    if meta.len() < 512 * 1024 { return true; }
+    let old = path.with_extension("log.previous");
+    if std::fs::symlink_metadata(&old).is_ok_and(|m| !m.is_file() || m.file_attributes() & 0x400 != 0) { return false; }
+    std::fs::rename(path, old).is_ok()
+}
+#[test]
+fn compact_log_and_rotation() {
+    assert!(!brief("beat: 121.7 BPM"));
+    assert!(!brief("link: song text -> test"));
+    assert!(brief("beat: capture error: no packets"));
+    let file = std::env::temp_dir().join(format!("test-log-{}.log", std::process::id()));
+    std::fs::write(&file, vec![0; 524288]).unwrap();
+    assert!(rotate(&file));
+    assert!(!file.exists());
+    std::fs::remove_file(file.with_extension("log.previous")).unwrap();
+}
+
 pub fn log(msg: &str) {
+    if !VERBOSE.load(Ordering::Relaxed) && !brief(msg) { return; }
+    let Ok(_lock) = LOG_LOCK.try_lock() else { return };
     let Some(dir) = MOD_DATA.get() else { return };
     let path = dir.join(if cfg!(feature = "light") { "CarbonVI-Light.log" } else { "CarbonVI.log" });
+    if !rotate(&path) { return; }
     if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
         let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
         let _ = writeln!(f, "{:>6} {}", t % 100000, msg);
@@ -312,7 +348,7 @@ fn start_up() -> u32 { unsafe {
         RUNNING.store(false, Ordering::SeqCst);
         return 1;
     }
-    log(&format!("{edition} {} storage: {}", env!("CARGO_PKG_VERSION"), data_dir().display()));
+    log(&format!("{edition} {} started", env!("CARGO_PKG_VERSION")));
     // one active copy per game process
     let name: Vec<u16> = format!("Local\\vi_radio_{}", std::process::id()).encode_utf16().chain(Some(0)).collect();
     let h = CreateMutexW(std::ptr::null(), 0, name.as_ptr());

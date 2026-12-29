@@ -244,24 +244,44 @@ fn phone_keys(contents: &str) -> PhoneKeys {
     keys
 }
 
+fn binding_files(scripts: Option<&std::path::Path>, exe: Option<&std::path::Path>, cwd: Option<&std::path::Path>) -> Vec<std::path::PathBuf> {
+    let mut files = Vec::new();
+    let mut add = |dir: &std::path::Path| {
+        let path = dir.join("bindings.ini");
+        if !files.contains(&path) { files.push(path); }
+    };
+    // Mod location is stable even if the launcher changes cwd or runs a versioned engine.
+    let root = scripts.and_then(|s| s.ancestors().nth(4));
+    if let Some(data) = scripts.and_then(|s| s.ancestors().nth(2)) { add(data); }
+    if let Some(dir) = exe.and_then(|e| e.parent()) { add(dir); add(&dir.join("config")); }
+    if let Some(root) = root {
+        add(root);
+        for sub in ["config", "Game", "runner", "bin", "native"] { add(&root.join(sub)); }
+    }
+    if let Some(dir) = exe.and_then(|e| e.ancestors().nth(3)) { add(&dir.join("Game")); }
+    if let Some(dir) = cwd { add(dir); }
+    files
+}
 fn read_phone_keys() -> PhoneKeys {
-    let cwd = std::env::current_dir()
-        .ok()
-        .map(|dir| dir.join("bindings.ini"));
-    let exe = std::env::current_exe().ok();
-    let beside = exe
-        .as_deref()
-        .and_then(|exe| exe.parent())
-        .map(|dir| dir.join("bindings.ini"));
-    let game = exe
-        .as_deref()
-        .and_then(|exe| exe.ancestors().nth(3))
-        .map(|dir| dir.join("Game/bindings.ini"));
-    let config = [cwd, game, beside]
-        .into_iter()
-        .flatten()
-        .find_map(|file| std::fs::read_to_string(file).ok());
+    let paths = binding_files(crate::scripts_dir().as_deref(), std::env::current_exe().ok().as_deref(),
+        std::env::current_dir().ok().as_deref());
+    let config = paths.into_iter().find_map(|file| {
+        if std::fs::metadata(&file).ok()?.len() > 256*1024 { return None; }
+        std::fs::read_to_string(file).ok().filter(|s| !s.trim().is_empty())
+    });
     phone_keys(config.as_deref().unwrap_or_default())
+}
+#[test]
+fn shared_mod_paths_follow_data_and_running_engine() {
+    use std::path::Path;
+    for engine in ["versions/v3/Classic.exe","native/suspect-native.exe","runner/player.exe","bin/host.exe"] {
+        let root = Path::new("D:/Мои данные/Suspect");
+        let files = binding_files(Some(&root.join("mods/CarbonVI/VISE/scripts")),Some(&root.join(engine)),Some(Path::new("C:/unrelated")));
+        assert_eq!(files[0],root.join("mods/CarbonVI/bindings.ini"));
+        assert_eq!(files[1],root.join(engine).with_file_name("bindings.ini"));
+        assert!(files.contains(&root.join("config/bindings.ini")));
+        assert_eq!(files.last().unwrap(),Path::new("C:/unrelated/bindings.ini"));
+    }
 }
 
 fn phone_pad(report: u64, previous: u64) -> u64 {
@@ -298,7 +318,7 @@ impl Worker {
                 let mut capture_before = None;
                 let mut stock_release: Option<(u16, u64)> = None;
                 let mut control_keys = read_phone_keys();
-                let mut next_key_read = Instant::now() + Duration::from_secs(1);
+                let mut next_key_read = Instant::now() + Duration::from_secs(4);
                 loop {
                     let mut pid = 0;
                     let requested = time_ms() < LEASE.load(Ordering::Acquire);
@@ -313,7 +333,7 @@ impl Worker {
                             control_keys = updated;
                             keys = None;
                         }
-                        next_key_read = Instant::now() + Duration::from_secs(1);
+                        next_key_read = Instant::now() + Duration::from_secs(4);
                     }
                     let report = if foreground {
                         crate::radio::controller()

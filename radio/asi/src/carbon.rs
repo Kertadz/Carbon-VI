@@ -22,6 +22,9 @@ pub fn generation() -> u32 {
     SOURCE.load(Ordering::Acquire)
 }
 
+#[no_mangle]
+pub extern "system" fn carbon_vi_epoch() -> u32 { generation() }
+
 pub fn player() -> Player {
     if generation() & 1 == 1 { Player::Yandex } else { Player::Spotify }
 }
@@ -53,6 +56,13 @@ pub fn switch_request() -> Option<(Player, Instant)> {
 
 pub fn finish_switch() {
     SWITCHING.store(false, Ordering::Release);
+}
+static AUTOPLAY: AtomicU32 = AtomicU32::new(3);
+pub fn autoplay() -> bool { AUTOPLAY.load(Ordering::Acquire) & (1 << player() as u32) != 0 }
+pub fn switching() -> bool { SWITCHING.load(Ordering::Acquire) }
+#[no_mangle]
+pub extern "system" fn carbon_vi_autoplay(mask: u32) {
+    AUTOPLAY.store(mask & 3, Ordering::Release);
 }
 static ENABLED: AtomicBool = AtomicBool::new(false);
 static DIRECT: AtomicBool = AtomicBool::new(false);

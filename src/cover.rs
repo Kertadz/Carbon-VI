@@ -8,7 +8,7 @@ use windows::Storage::Streams::{DataReader, DataWriter, InMemoryRandomAccessStre
 const SIDE: u32 = 432;
 const RADIUS: u32 = 26;
 
-pub(crate) fn prepare(bytes: &[u8]) -> Option<Vec<u8>> {
+pub(crate) fn prepare(bytes: &[u8], screen: bool) -> Option<(Vec<u8>,[u8;3])> {
     let stream = InMemoryRandomAccessStream::new().ok()?;
     let writer = DataWriter::CreateDataWriter(&stream).ok()?;
     writer.WriteBytes(bytes).ok()?;
@@ -56,8 +56,18 @@ pub(crate) fn prepare(bytes: &[u8]) -> Option<Vec<u8>> {
         return None;
     }
     let mut pixels = pixels.to_vec();
-    linearize_rgb(&mut pixels);
-    rounded_png(pixels)
+    // Prefer chromatic midtones. Never let a white border dominate the glass.
+    let mut total = 0u64;
+    let mut sums = [0u64;3];
+    for rgb in pixels.chunks_exact(4).step_by(101) {
+        let span = rgb[..3].iter().max()? - rgb[..3].iter().min()?;
+        let weight = (1 + u64::from(span)) * u64::from(rgb[3]);
+        total += weight;
+        for i in 0..3 { sums[i] += weight * u64::from(rgb[i]); }
+    }
+    let tint = sums.map(|v| (v / total.max(1)) as u8);
+    if !screen { linearize_rgb(&mut pixels); }
+    Some((rounded_png(pixels)?,tint))
 }
 
 fn linearize_rgb(pixels: &mut [u8]) {
@@ -135,10 +145,14 @@ mod tests {
         use windows::Win32::System::WinRT::{RoInitialize, RoUninitialize, RO_INIT_MULTITHREADED};
         let init = unsafe { RoInitialize(RO_INIT_MULTITHREADED) }.is_ok();
         let source = include_bytes!("../scripts/carbon_vi/icon.png");
-        let png = prepare(source).unwrap();
+        let (png, tint) = prepare(source, false).unwrap();
+        assert_ne!(tint, [0;3]);
+        let (screen, same) = prepare(source,true).unwrap();
+        assert_eq!(tint,same);
+        assert_ne!(png,screen);
         assert_eq!(&png[..8], b"\x89PNG\r\n\x1a\n");
         assert_eq!(&png[16..24], &[0, 0, 1, 176, 0, 0, 1, 176]);
-        assert!(prepare(&png).is_some());
+        assert!(prepare(&png,false).is_some());
         if init {
             unsafe { RoUninitialize() };
         }

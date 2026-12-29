@@ -46,6 +46,8 @@ static THREAD: Mutex<Option<JoinHandle<()>>> = Mutex::new(None);
 /// The capture stopped for good after bugs of ours (run): nothing feeds the game any more, so link.rs must not lower
 /// Spotify (it would be heard nowhere); it is heard from the desktop instead.
 static DEAD: AtomicBool = AtomicBool::new(false);
+static EXPECT_PACKETS: AtomicBool = AtomicBool::new(false);
+pub fn expect_packets(active: bool) { EXPECT_PACKETS.store(active, Ordering::Release); }
 static CAPTURE_READY: AtomicBool = AtomicBool::new(false);
 // An activation may finish after our 30s wait expires. Its callback owns the event and keeps unload blocked.
 static ACTIVATIONS: AtomicU32 = AtomicU32::new(0);
@@ -172,8 +174,8 @@ fn run() {
         match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| unsafe { capture(pid, &mut dsp) })) {
             Ok(Ok(())) => {}
             Ok(Err(e)) => {
-                if e != last_err { log(&format!("beat: capture error: {e}")); last_err = e; }
-                if !nap(2000) { break; }
+                let retry = if e != last_err { log(&format!("beat: capture error: {e}")); last_err = e; 350 } else { 1500 };
+                if !nap(retry) { break; }
             }
             Err(_) => {
                 restarts += 1;
@@ -311,12 +313,20 @@ unsafe fn capture_with(pid: u32, proc_h: usize, ev: usize, dsp: &mut Option<Dsp>
     let mut mono = Vec::with_capacity(if dsp.is_some() { 4096 } else { 0 });
     let mut stereo: Vec<f32> = Vec::with_capacity(8192);
     let mut around = (!cfg!(feature = "light")).then(|| Around::new(crate::inject::capture_gain(), crate::inject::volume_gen()));
+    let mut last_packet = std::time::Instant::now();
     while !STOP.load(Ordering::SeqCst) && capture_requested() && available() {
+        if !EXPECT_PACKETS.load(Ordering::Acquire) || crate::carbon::direct() {
+            last_packet = std::time::Instant::now();
+        } else if last_packet.elapsed() >= std::time::Duration::from_secs(3) {
+            res = Err("no audio packets while routed; reconnecting".into());
+            break;
+        }
         if WaitForSingleObject(proc_h as _, 0) == WAIT_OBJECT_0 { log("beat: player exited"); break; }
         WaitForSingleObject(ev as _, 100);
         loop {
             let n = match cap.GetNextPacketSize() { Ok(n) => n, Err(e) => { res = Err(format!("GetNextPacketSize: {e}")); break; } };
             if n == 0 { break; }
+            last_packet = std::time::Instant::now();
             let (mut data, mut frames, mut flags, mut qpc) = (std::ptr::null_mut::<u8>(), 0u32, 0u32, 0u64);
             if let Err(e) = cap.GetBuffer(&mut data, &mut frames, &mut flags, None, Some(&mut qpc)) { res = Err(format!("GetBuffer: {e}")); break; }
             mono.clear();

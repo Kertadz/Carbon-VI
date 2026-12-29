@@ -1,3 +1,9 @@
+# Carbon VI 1.2.0
+
+Carbon VI 1.2.0 adds bounded radio reconnection, desktop volume read-back, background artwork decoding, three themes and a sleep timer. Switching to Direct preserves a paused track. Duo can follow the only playing desktop service. Suspect support covers its shared mods layout. In-game verification is pending.
+
+Carbon VI 1.2.0 повторно подключает радио при потере аудиопакетов, проверяет громкость в приложении и загружает обложки в фоне. Появились три темы и таймер сна. «Напрямую» сохраняет паузу, а Duo может следовать за активным плеером. Для Suspect поддержана общая папка модов. Проверка в игре ещё нужна.
+
 # Carbon VI 1.1.0 — Liquid Glass & Volume Sync
 
 - Spotify, Yandex and Duo now share volume controls in Radio and Direct. The phone reads the desktop slider first and falls back to the per-app mixer. A manual Play can start a paused player that has no audio session yet.
