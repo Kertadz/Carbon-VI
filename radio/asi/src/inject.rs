@@ -81,6 +81,28 @@ static MASTER: AtomicU32 = AtomicU32::new(0x3f80_0000);
 static HOLD_UNTIL: AtomicU64 = AtomicU64::new(0);
 /// Output gain (f32 bits), vi_inject_gain.
 static GAIN: AtomicU32 = AtomicU32::new(0x3f80_0000);
+pub fn set_light_gain(db: f32) {
+    GAIN.store(10f32.powf(db / 20.0).to_bits(), Ordering::Release);
+}
+
+// Keep the stereo balance through the soft knee when the optional
+// radio boost would push a peak past full scale.
+fn limit_boost(left: f32, right: f32) -> (f32, f32) {
+    let peak = left.abs().max(right.abs());
+    if peak <= 0.85 { return (left, right); }
+    let scale = (1.0 - 0.15 * 0.15 / (peak - 0.70)) / peak;
+    (left * scale, right * scale)
+}
+
+#[test]
+fn boosted_peaks_keep_stereo_balance() {
+    assert_eq!(limit_boost(-0.2, 0.8), (-0.2, 0.8));
+    for level in [0.86, 1.0, 2.0, 4.0, 8.0] {
+        let (l, r) = limit_boost(level, -level / 2.0);
+        assert!(l >= 0.85 && l <= 1.0);
+        assert_eq!(r, -l / 2.0);
+    }
+}
 /// A local file's loudness gain as applied now (dB, f32 bits), ramping to loud::target_db().
 static NORM_DB: AtomicU32 = AtomicU32::new(0);
 /// Headroom of the carrier song last written over (f32 bits, NaN = none yet), for the log.
@@ -281,17 +303,20 @@ pub fn delay_s() -> f64 {
 }
 
 /// Capture thread: one packet, interleaved stereo f32 as captured (None = silent packet of `frames`).
-pub fn push(data: Option<&[f32]>, frames: usize, now: f64) {
-    if crate::carbon::direct() || !FEED.load(Ordering::Relaxed) || frames == 0 { return; }
-    if now < f64::from_bits(HOLD_UNTIL.load(Ordering::Relaxed)) { return; }
+/// Returns true only when a non-silent packet reached the radio queue.
+pub fn push(data: Option<&[f32]>, frames: usize, now: f64) -> bool {
+    if crate::carbon::direct() || !FEED.load(Ordering::Relaxed) || frames == 0 { return false; }
+    if now < f64::from_bits(HOLD_UNTIL.load(Ordering::Relaxed)) { return false; }
     let comp = f(&COMP);
+    let mut signal = false;
     if let Some(d) = data {
         let peak = d.iter().fold(0f32, |m, x| m.max(x.abs())) * comp;
+        signal = peak > 0.00001;
         if peak > PEAK_MAX {
             // the volume is ramping (or someone raised Spotify): this would be painfully loud; hold a bit
             GATED.fetch_add(1, Ordering::Relaxed);
             HOLD_UNTIL.store((now + 0.3).to_bits(), Ordering::Relaxed);
-            return;
+            return false;
         }
     }
     crate::loud::measure(data, frames, comp);
@@ -304,6 +329,7 @@ pub fn push(data: Option<&[f32]>, frames: usize, now: f64) {
         w = w.wrapping_add(1);
     }
     W.store(w, Ordering::Release);
+    signal
 }
 
 /// Build the 256-frame block for one tick from the ring (or silence).
@@ -340,6 +366,7 @@ unsafe fn build(blk: &mut [f32; FRAMES * 3]) {
             let gk = (g0 + dg * k as f32) * (volume_from + dv * k as f32);
             let at = ((r as usize + k) & (NFR - 1)) * 2;
             let (l, rr) = (f32::from_bits(RING[at].load(Ordering::Relaxed)) * gk, f32::from_bits(RING[at + 1].load(Ordering::Relaxed)) * gk);
+            let (l, rr) = if cfg!(feature = "light") && g > 1.0 { limit_boost(l, rr) } else { (l, rr) };
             blk[k] = l; blk[FRAMES + k] = rr; blk[2 * FRAMES + k] = (l + rr) * 0.5;
         }
         r = r.wrapping_add(FRAMES as u32);
@@ -518,6 +545,22 @@ fn vol_file() -> std::path::PathBuf {
     crate::data_dir().join(format!("CarbonVI_{}_volume.txt", crate::carbon::player().name()))
 }
 
+// FileLock serializes writers. A crash while saving must leave either
+// the old recovery record or the complete new one, never a partial level.
+fn save_level(path: &std::path::Path, level: f32, muted: bool) -> std::io::Result<()> {
+    use std::io::Write;
+    let temp = path.with_extension(format!("{}.tmp", std::process::id()));
+    let mut file = std::fs::OpenOptions::new().create_new(true).write(true).open(&temp)?;
+    let result = (|| {
+        file.write_all(saved_line(level, muted).as_bytes())?;
+        file.sync_all()?;
+        drop(file);
+        std::fs::rename(&temp, path)
+    })();
+    if result.is_err() { let _ = std::fs::remove_file(&temp); }
+    result
+}
+
 pub(crate) fn spotify_pids() -> Vec<u32> {
     use windows_sys::Win32::Foundation::CloseHandle;
     use windows_sys::Win32::System::Diagnostics::ToolHelp::*;
@@ -630,13 +673,15 @@ impl SpotifyVolume {
         let lock = FileLock::take();
         // no lock: an older guard is restoring right now; the file stays its job
         if let (Some(_), Ok(t)) = (&lock, std::fs::read_to_string(vol_file())) {
-            let (v, m) = parse_saved(&t);
+            let Some((v,m)) = recovery_level(&t) else {
+                log("Carbon VI [V02] Повреждена запись громкости. Проверьте микшер Windows.");
+                return s;
+            };
             s.saved = Some((v, m));
             log(&format!("inject: Spotify volume was left lowered (crash?); putting back {v:.2}"));
             // take the file over: an older guard still waiting for Spotify then leaves it alone. Our guard first, so
             // a crash in between still has one (the old guard until the write, ours after it)
-            spawn_guard();
-            let _ = std::fs::write(vol_file(), saved_line(v, m));
+            if spawn_guard() { let _ = save_level(&vol_file(), v, m); }
         }
         drop(lock);
         if s.saved.is_some() { s.restore_now(); }
@@ -655,6 +700,7 @@ impl SpotifyVolume {
             self.last_check = Some(Instant::now());
             unsafe { self.lower(playing); }
         } else if grace && self.saved.is_some() {
+            self.last_check = None;
             self.restore_due = None; // nothing to do: no wave player of ours runs, the ring just keeps the latest audio
         } else {
             if FEED.swap(false, Ordering::SeqCst) { log("inject: feeding off"); }
@@ -689,7 +735,7 @@ impl SpotifyVolume {
                         self.saved.map_or(cur, |(v, _)| v)
                     } else { cur };
                     if let Some(_lock) = FileLock::take() {
-                        if std::fs::write(vol_file(), saved_line(level, muted)).is_ok() {
+                        if save_level(&vol_file(), level, muted).is_ok() {
                             self.saved = Some((level, muted));
                         }
                     }
@@ -702,13 +748,16 @@ impl SpotifyVolume {
                     };
                     let keep = cur;
                     // no file = nothing could put the volume back after the game exits: then do not lower at all
-                    if let Err(e) = std::fs::write(vol_file(), saved_line(keep, muted)) {
-                        if !WRITE_WARNED.swap(true, Ordering::Relaxed) { log(&format!("inject: cannot write the volume file ({e}); Spotify is not lowered")); }
+                    if !spawn_guard() {
+                        FEED.store(false, Ordering::Release);
+                        return;
+                    }
+                    if let Err(e) = save_level(&vol_file(), keep, muted) {
+                        if !WRITE_WARNED.swap(true, Ordering::Relaxed) { log(&format!("Carbon VI [V01] Не удалось сохранить громкость. Проверьте доступ к mods. {e}")); }
                         FEED.store(false, Ordering::Release);
                         return;
                     }
                     self.saved = Some((keep, muted));
-                    spawn_guard();
                 }
             }
             if (cur - V_LOW).abs() > V_LOW * 0.1 || muted {
@@ -757,7 +806,7 @@ impl SpotifyVolume {
             if let Some(level) = change {
                 let v = level as f32 / 100.0;
                 let _guard = FileLock::take()?;
-                std::fs::write(vol_file(), saved_line(v, false)).ok()?;
+                save_level(&vol_file(), v, false).ok()?;
                 self.saved = Some((v, false));
                 update_radio_gain(v, false);
                 return Some(level);
@@ -858,15 +907,34 @@ fn saved_line(v: f32, muted: bool) -> String {
 fn saved_owner(t: &str) -> Option<u32> {
     t.split_whitespace().find_map(|x| x.strip_prefix("pid=")).and_then(|x| x.parse().ok())
 }
-fn parse_saved(t: &str) -> (f32, bool) {
+fn recovery_level(t: &str) -> Option<(f32,bool)> {
     let mut it = t.split_whitespace();
-    let v = it.next().and_then(|x| x.parse::<f32>().ok()).filter(|v| *v >= 0.0 && *v <= 1.0).unwrap_or(1.0);
-    (v, it.next() == Some("muted"))
+    let v = it.next()?.parse::<f32>().ok().filter(|v| (0.0..=1.0).contains(v))?;
+    let mut muted = false;
+    for word in it {
+        if word == "muted" { muted = true; }
+        else { word.strip_prefix("pid=")?.parse::<u32>().ok()?; }
+    }
+    Some((v, muted))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{parse_saved, saved_owner};
+    use super::{recovery_level, saved_owner};
+
+    #[test]
+    fn recovery_survives_an_interrupted_write() {
+        let file = std::env::temp_dir().join(format!("carbon-volume-test-{}.txt", std::process::id()));
+        let temp = file.with_extension(format!("{}.tmp", std::process::id()));
+        super::save_level(&file, 0.37, true).unwrap();
+        std::fs::write(&temp, "0.").unwrap();
+        assert!(super::save_level(&file, 0.9, false).is_err());
+        assert_eq!(recovery_level(&std::fs::read_to_string(&file).unwrap()), Some((0.37,true)));
+        std::fs::remove_file(temp).unwrap();
+        super::save_level(&file, 0.0, false).unwrap();
+        assert_eq!(recovery_level(&std::fs::read_to_string(&file).unwrap()), Some((0.0,false)));
+        std::fs::remove_file(file).unwrap();
+    }
 
     #[test]
     fn overlap_episodes_are_logged() {
@@ -924,13 +992,14 @@ mod tests {
 
     #[test]
     fn saved_volume_legacy_and_muted() {
+        let parse_saved = |s: &str| recovery_level(s).expect("valid recovery record");
         assert_eq!(parse_saved("0.42\r\n"), (0.42, false));
         assert_eq!(parse_saved("0.00016"), (0.00016, false));
         assert_eq!(parse_saved("0 muted"), (0.0, true));
         assert_eq!(parse_saved("0.0001 muted"), (0.0001, true));
         assert_eq!(parse_saved("0.42 muted"), (0.42, true));
-        for invalid in ["NaN", "inf", "-0.1", "1.1", ""] {
-            assert_eq!(parse_saved(invalid), (1.0, false));
+        for invalid in ["NaN", "inf", "-0.1", "1.1", "", "0.5 pid=", "0.5 mut"] {
+            assert!(recovery_level(invalid).is_none());
         }
         assert_eq!(parse_saved("0.42 pid=1234"), (0.42, false));
         assert_eq!(parse_saved("0 muted pid=1234\r\n"), (0.0, true));
@@ -965,10 +1034,10 @@ unsafe fn put_back(sess: &[ISimpleAudioVolume], v: f32, muted: bool) -> bool {
 static WRITE_WARNED: AtomicBool = AtomicBool::new(false);
 static GUARD_SPAWNED: [AtomicBool; 2] = [AtomicBool::new(false), AtomicBool::new(false)];
 
-fn spawn_guard() {
+fn spawn_guard() -> bool {
     let source = crate::carbon::player();
     let guard = &GUARD_SPAWNED[source as usize];
-    if guard.swap(true, Ordering::SeqCst) { return; }
+    if guard.swap(true, Ordering::SeqCst) { return true; }
     use std::os::windows::process::CommandExt;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     const CREATE_BREAKAWAY_FROM_JOB: u32 = 0x0100_0000;
@@ -979,8 +1048,14 @@ fn spawn_guard() {
         .stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn();
     // out of the game's job object if it has one (a kill-on-close job would end the guard with the game)
     match spawn(CREATE_NO_WINDOW | CREATE_BREAKAWAY_FROM_JOB).or_else(|_| spawn(CREATE_NO_WINDOW)) {
-        Ok(c) => log(&format!("inject: exit guard started (pid {})", c.id())),
-        Err(e) => { log(&format!("inject: exit guard could not start: {e}")); guard.store(false, Ordering::SeqCst); }
+        Ok(c) => { log(&format!("inject: exit guard started (pid {})", c.id())); true }
+        Err(e) => {
+            if !WRITE_WARNED.swap(true, Ordering::Relaxed) {
+                log(&format!("Carbon VI [V03] Не запустилось восстановление громкости. Оставляю микшер без изменений. {e}"));
+            }
+            guard.store(false, Ordering::SeqCst);
+            false
+        }
     }
 }
 
@@ -1019,12 +1094,15 @@ pub unsafe extern "system" fn vi_guard(_hwnd: usize, _hinst: usize, cmd: *const 
                     true
                 }
                 Ok(t) => {
-                    let (v, muted) = parse_saved(&t);
+                    let Some((v, muted)) = recovery_level(&t) else {
+                        log("Carbon VI [V02] Неверная запись громкости. Проверьте микшер Windows.");
+                        break;
+                    };
                     let sess = spotify_sessions();
                     let ok = !sess.is_empty() && put_back(&sess, v, muted);
                     if ok {
                         let _ = std::fs::remove_file(vol_file());
-                        log(&format!("guard: game {pid} exited with Spotify lowered; volume back to {v:.2}"));
+                        log(&format!("Carbon VI [V00] После закрытия игры восстановлена громкость {}.",source.name()));
                     }
                     ok
                 }

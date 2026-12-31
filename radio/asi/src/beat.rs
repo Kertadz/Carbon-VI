@@ -152,6 +152,7 @@ fn run() {
     let mut last_err = String::new();
     let mut announced = 0u32;
     let mut restarts = 0u32;
+    let mut silence = Silence::default();
     while !STOP.load(Ordering::SeqCst) {
         if !capture_requested() {
             if !nap(100) { break; }
@@ -165,16 +166,25 @@ fn run() {
         };
         if generation != crate::carbon::generation() { continue; }
         if CAPTURE_SOURCE.swap(generation, Ordering::AcqRel) != generation {
+            silence = Silence::default();
             dsp = (!cfg!(feature = "light")).then(Dsp::new);
             BPM.store(0, Ordering::Relaxed);
         }
-        if announced != pid { log(&format!("beat: capturing selected player audio (process tree of pid {pid})")); announced = pid; }
+        if announced != pid {
+            silence = Silence::default();
+            log(&format!("beat: capturing selected player audio (process tree of pid {pid})"));
+            announced = pid;
+        }
         // a panic in here (logged by the hook) drops the capture's COM objects on the way out; the tracker it left
         // half-updated is replaced
-        match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| unsafe { capture(pid, &mut dsp) })) {
+        silence.since = None;
+        match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| unsafe { capture(pid, &mut dsp, &mut silence) })) {
             Ok(Ok(())) => {}
             Ok(Err(e)) => {
-                let retry = if e != last_err { log(&format!("beat: capture error: {e}")); last_err = e; 350 } else { 1500 };
+                let retry = if e != last_err {
+                    log(&format!("Carbon VI [A02] Потерян звук. Переподключаю. Если ошибка повторяется, проверьте устройство вывода. {e}"));
+                    last_err = e; 350
+                } else { 1500 };
                 if !nap(retry) { break; }
             }
             Err(_) => {
@@ -194,7 +204,9 @@ fn run() {
 }
 
 fn capture_requested() -> bool {
-    !cfg!(feature = "light") || crate::link::tuned()
+    // Light keeps the current session through the brief station-change
+    // grace period. The mixer drops FEED when the pause is confirmed.
+    !cfg!(feature = "light") || crate::link::tuned() || crate::inject::feeding()
 }
 
 /// The Spotify.exe whose parent is not a Spotify.exe (its tree holds the audio).
@@ -259,12 +271,12 @@ impl IAgileObject_Impl for Done_Impl {}
 struct BlobVariant { vt: u16, r1: u16, r2: u16, r3: u16, cb: u32, _pad: u32, p: *const u8 }
 
 /// Capture until Spotify exits, an error happens or stop() is called.
-unsafe fn capture(pid: u32, dsp: &mut Option<Dsp>) -> Result<(), String> {
+unsafe fn capture(pid: u32, dsp: &mut Option<Dsp>, silence: &mut Silence) -> Result<(), String> {
     let proc_h = OpenProcess(PROCESS_SYNCHRONIZE, 0, pid);
     if proc_h.is_null() { return Err(format!("OpenProcess({pid}) failed")); }
     let ev = CreateEventW(std::ptr::null(), 0, 0, std::ptr::null());
     let _close = Handles([ev, proc_h]); // also when a panic leaves capture_with (run restarts the capture)
-    capture_with(pid, proc_h as usize, ev as usize, dsp)
+    capture_with(pid, proc_h as usize, ev as usize, dsp, silence)
 }
 
 /// Closes capture()'s handles on every way out of it.
@@ -273,7 +285,30 @@ impl Drop for Handles {
     fn drop(&mut self) { for &h in &self.0 { if !h.is_null() { unsafe { CloseHandle(h); } } } }
 }
 
-unsafe fn capture_with(pid: u32, proc_h: usize, ev: usize, dsp: &mut Option<Dsp>) -> Result<(), String> {
+// A device change can leave the loopback delivering only zeros. Reopen
+// once per sustained silence, without sending any transport commands.
+#[derive(Default)]
+struct Silence {
+    since: Option<Instant>,
+    retried: bool,
+}
+
+impl Silence {
+    fn stalled(&mut self, expected: bool, signal: bool, now: Instant) -> bool {
+        if !expected || signal {
+            self.since = None;
+            if signal { self.retried = false; }
+            return false;
+        }
+        if self.retried || now.duration_since(*self.since.get_or_insert(now)) < Duration::from_secs(5) {
+            return false;
+        }
+        self.retried = true;
+        true
+    }
+}
+
+unsafe fn capture_with(pid: u32, proc_h: usize, ev: usize, dsp: &mut Option<Dsp>, silence: &mut Silence) -> Result<(), String> {
     if ev == 0 { return Err("CreateEvent failed".into()); }
     let activation = Activation::new()?;
     let done = activation.event;
@@ -340,7 +375,13 @@ unsafe fn capture_with(pid: u32, proc_h: usize, ev: usize, dsp: &mut Option<Dsp>
                 Some(stereo.as_slice())
             };
             let _ = cap.ReleaseBuffer(frames);
-            crate::inject::push(samples, frames as usize, now);
+            let signal = crate::inject::push(samples, frames as usize, now);
+            let expected = EXPECT_PACKETS.load(Ordering::Acquire) && crate::link::routed() && !crate::carbon::direct();
+            if silence.stalled(expected, signal, last_packet) {
+                crate::inject::discard_radio();
+                res = Err("silent packets for 5 s during playback; reopening capture".into());
+                break;
+            }
             if let Some(around) = &mut around {
                 if let Some(line) = around.push(samples, frames as usize, comp, crate::inject::volume_gen()) { log(&line); }
             }
@@ -451,6 +492,23 @@ fn clean_samples(input: &[f32], output: &mut Vec<f32>) {
 #[cfg(test)]
 mod recovery_tests {
     use super::*;
+
+    #[test]
+    fn silent_packets_restart_once_while_playing_and_rearm_on_sound() {
+        let mut monitor = Silence::default();
+        let start = Instant::now();
+        let at = |s| start + Duration::from_secs(s);
+        assert!(!monitor.stalled(false, false, at(0)));
+        assert!(!monitor.stalled(true, false, at(10)));
+        assert!(!monitor.stalled(true, false, at(14)));
+        assert!(monitor.stalled(true, false, at(15)));
+        assert!(!monitor.stalled(true, false, at(30)));
+        assert!(!monitor.stalled(true, true, at(31)));
+        assert!(!monitor.stalled(true, false, at(32)));
+        assert!(!monitor.stalled(false, false, at(36)));
+        assert!(!monitor.stalled(true, false, at(40)));
+        assert!(monitor.stalled(true, false, at(45)));
+    }
 
     #[test]
     fn callback_retains_event_and_blocks_unload_after_waiter_leaves() {

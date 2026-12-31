@@ -18,7 +18,7 @@ To build with the network disabled:
 
 Offline builds require cached Cargo dependencies. By default, the archives and `SHA256SUMS.txt` are written to `dist`. The binary archive includes the bilingual installation guide. The source archive includes the bilingual README, license notices, and release notes.
 
-The build tests and packages Spotify, Yandex and Duo separately. The single-service builds use the `spotify-only` and `yandex-only` features of the radio crate. Duo is the default with neither feature enabled. All three share one phone plugin. The build also packages Spotify Light with `light` and Yandex Light with `light,yandex-only`, each with a separate SHA-256 checksum. To build both Light editions without compiling the phone plugin or supplying the VISE bundle, run `./package.ps1 -LightOnly`.
+The build tests and packages Spotify, Yandex and Duo separately. The single-service builds use the `spotify-only` and `yandex-only` features of the radio crate. Duo is the default with neither feature enabled. All three share one phone plugin. The build also packages Spotify Light with `light`, Yandex Light with `light,yandex-only` and Light Duo with `light-duo`, each with a separate SHA-256 checksum. To build all three Light editions without compiling the phone plugin or supplying the VISE bundle, run `./package.ps1 -LightOnly`.
 
 ## GitHub About
 

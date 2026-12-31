@@ -1,4 +1,6 @@
 # Carbon VI • VODKA native mod • restart the game after changing these.
 album_art = true
 world_radios = false
+# Preserve the UI lock used by VISE in Tequila Native for this session.
+tequila_phone_compat = true
 diagnostics = false

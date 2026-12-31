@@ -6,7 +6,9 @@ use std::time::Instant;
 static SOURCE: AtomicU32 = AtomicU32::new(0);
 static REQUEST: Mutex<Option<(Player, Instant)>> = Mutex::new(None);
 static SWITCHING: AtomicBool = AtomicBool::new(false);
-const DUO: bool = !cfg!(any(feature = "light", feature = "spotify-only", feature = "yandex-only"));
+pub const DUO: bool = !cfg!(any(feature = "spotify-only", feature = "yandex-only"))
+    && (!cfg!(feature = "light") || cfg!(feature = "light-duo"));
+pub const PLAYER_FILE: &str = if cfg!(feature = "light") { "CarbonVI-Light.player.txt" } else { "player.txt" };
 
 fn initial_player(saved: &str) -> Player {
     if DUO {
@@ -31,7 +33,10 @@ pub fn player() -> Player {
 
 pub fn activate(source: Player) {
     let next = (generation() & !1).wrapping_add(2) | source as u32;
-    VOLUME.store(100, Ordering::Release);
+    // Light uses one radio level for both players.
+    if !cfg!(feature = "light") {
+        VOLUME.store(100, Ordering::Release);
+    }
     SOURCE.store(next, Ordering::Release);
 }
 
@@ -82,7 +87,7 @@ pub fn gain() -> f32 {
 
 pub fn enable() {
     let saved = if DUO {
-        std::fs::read_to_string(crate::data_dir().join("player.txt")).unwrap_or_default()
+        std::fs::read_to_string(crate::data_dir().join(PLAYER_FILE)).unwrap_or_default()
     } else { String::new() };
     activate(initial_player(&saved));
     crate::log(&format!("Carbon VI player: {} (duo={DUO})", player().name()));

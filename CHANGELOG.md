@@ -1,3 +1,9 @@
+# Carbon VI 1.3.0
+
+Light Duo adds automatic player selection, manual switching and keyboard controls. Light retries missed pause requests and delayed covers. All editions check for known conflicting radios and game compatibility, retry stalled capture and protect volume recovery after a crash. Check-Carbon-VI finds installations and explains the last launch. Full editions include an optional Tequila phone compatibility setting.
+
+Light Duo выбирает активный плеер и поддерживает ручное переключение. В Light появились горячие клавиши, повтор паузы и загрузка запоздавших обложек. Все версии проверяют совместимость игры и конфликты с известными радиомодами, повторяют захват звука и сохраняют громкость на случай вылета. Check-Carbon-VI находит установки и объясняет ошибки запуска. В полной версии добавлена настройка совместимости телефона с Tequila.
+
 # Carbon VI 1.2.0
 
 Carbon VI 1.2.0 adds bounded radio reconnection, desktop volume read-back, background artwork decoding, three themes and a sleep timer. Switching to Direct preserves a paused track. Duo can follow the only playing desktop service. Suspect support covers its shared mods layout. In-game verification is pending.

@@ -1,0 +1,13 @@
+# Optional Light settings. Keep next to CarbonVI-Light.asi in mods.
+# Show the Carbon VI logo when the player has no cover.
+album_art = true
+# Light Duo follows the only playing desktop app. Ctrl+Shift+P overrides for 30s.
+auto_player = true
+# Ctrl+Shift+Left/Right for tracks, Up/Down for radio level.
+hotkeys = true
+# Hold X (Xbox) or Square (DualSense) and tap D-pad left / right.
+controller_skip = true
+# Radio only, -24 to +12 dB. Use 0 for no boost.
+radio_gain_db = 12.0
+# Detailed logs include track titles.
+diagnostics = false

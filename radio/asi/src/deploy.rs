@@ -61,6 +61,30 @@ fn wide(path: &Path) -> Vec<u16> {
     path.as_os_str().encode_wide().chain(Some(0)).collect()
 }
 
+fn tequila_native(exe: &Path) -> bool {
+    let name = exe.file_name().and_then(|s| s.to_str()).unwrap_or("");
+    let dir = exe.parent().and_then(Path::file_name).and_then(|s| s.to_str()).unwrap_or("");
+    name.eq_ignore_ascii_case("tequila-native.exe")
+        || (name.eq_ignore_ascii_case("tequila.exe") && dir.eq_ignore_ascii_case("native"))
+}
+
+// Tequila Native loads mods before engine::spins::install reads this
+// process switch. VISE needs the original UI lock for the phone grid.
+// Leave the launcher's own preferences and any explicit override intact.
+fn prepare_tequila_phone(data: &Path) {
+    const SWITCH: &str = "LARP_TTAS_SPINFIX";
+    if !std::env::current_exe().is_ok_and(|exe| tequila_native(&exe)) { return; }
+    let config = fs::read_to_string(data.join(crate::CONFIG)).unwrap_or_default();
+    if crate::link::toml_bool(&config, "tequila_phone_compat") == Some(false) { return; }
+    if std::env::var_os(SWITCH).is_some_and(|v| !v.is_empty()) {
+        crate::log("Carbon VI: Tequila Native, preserving existing LARP_TTAS_SPINFIX setting");
+        return;
+    }
+    // Windows process environment only. This runs outside DllMain.
+    unsafe { std::env::set_var(SWITCH, "0"); }
+    crate::log("Carbon VI: Tequila Native phone compatibility requested (LARP_TTAS_SPINFIX=0)");
+}
+
 fn start(data: &Path) -> io::Result<()> {
     let root = runtime_root(data)?;
     let dll = wide(&root.join("vise_core.dll"));
@@ -70,6 +94,7 @@ fn start(data: &Path) -> io::Result<()> {
         if !GetModuleHandleW(windows_sys::w!("vise_core.dll")).is_null() {
             return Err(io::Error::other("Another VISE runtime is active. Portable phone disabled."));
         }
+        prepare_tequila_phone(data);
         // VISE may already be writing if a different mod started it. Only
         // rotate our packaged runtime's log before the first bootstrap.
         let _ = crate::rotate(&root.join("vise.log"));
@@ -99,6 +124,17 @@ pub fn prepare() -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_tequila_native_needs_the_phone_compatibility_switch() {
+        for exe in [r"C:\teqila\native\tequila.exe", r"D:\Games\NATIVE\TEQUILA.EXE", "tequila-native.exe"] {
+            assert!(tequila_native(Path::new(exe)), "{exe}");
+        }
+        for exe in ["tequila-launcher.exe", "tequila.exe", "tequila/native/other.exe",
+                    "tequila/classic/tequila.exe", "native/suspect.exe", "rundll32.exe"] {
+            assert!(!tequila_native(Path::new(exe)), "{exe}");
+        }
+    }
 
     #[test]
     fn no_fallback_to_runner_or_working_directory() {

@@ -10,9 +10,9 @@
 
 Carbon VI brings Spotify and Yandex Music desktop controls to the in-game phone in GTA VI. See the track and cover art, control playback, and choose where the music plays.
 
-**Carbon VI Light** routes the sound already playing in Spotify Desktop to the Carbon VI station. It ships as a single ASI and runs without the phone app or VISE. Get the Light ZIP from [Releases](https://github.com/Kertadz/Carbon-VI/releases/tag/v1.2.0) and follow the [Light installation guide](docs/INSTALL-LIGHT.md#english).
+**Carbon VI Light** supports Spotify, Yandex Music or both in **Light Duo**. Selecting the station resumes the desktop player and shows the track, artist and available cover. Leaving the station pauses playback. Light runs without the phone app or VISE. [Light installation guide](docs/INSTALL-LIGHT.md#english) · [Releases](https://github.com/Kertadz/Carbon-VI/releases)
 
-**Choose one edition** — Spotify, Yandex or Duo. In Duo, select the service name above the cover to switch. Yandex Music support is experimental.
+**Choose one edition** — Spotify, Yandex or Duo. In the full Duo edition, select the service name above the cover to switch. Yandex Music support is experimental.
 
 ## Screenshots
 
@@ -39,9 +39,9 @@ The preview uses sample tracks without cover art. The in-game screenshots below 
 - Both outputs sync with the accessible player volume slider and fall back to the Windows per-app mixer.
 - Navigate with your keyboard, Xbox controller, or DualSense. The interface supports English and Russian.
 
-## New in 1.2.0
+## New in 1.3.0
 
-Glass, AMOLED and Classic themes, recent tracks, a sleep timer and optional autoplay are in Settings. Duo can follow the only playing desktop service. Switching to Direct preserves a paused track.
+Light Duo follows the active player. Hold **Ctrl + Shift** and press **← / →** to skip tracks, **↑ / ↓** for radio volume or **P** to switch players. Run `Check-Carbon-VI.exe` inside the mod folder to find installations and check the last startup. Both editions check for known radio conflicts, retry lost audio and keep a recovery record for the desktop volume.
 
 ## Compatibility
 

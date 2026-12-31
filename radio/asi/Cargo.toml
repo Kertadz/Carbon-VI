@@ -1,6 +1,6 @@
 [package]
 name = "carbon_radio"
-version = "1.2.0"
+version = "1.3.0"
 edition = "2021"
 description = "Carbon VI radio for the VODKA native mod loader"
 license = "MIT"
@@ -8,8 +8,13 @@ license = "MIT"
 [lib]
 crate-type = ["cdylib"]
 
+[[bin]]
+name = "Check-Carbon-VI"
+path = "../../tools/check-port.rs"
+
 [features]
 light = []
+light-duo = ["light"]
 spotify-only = []
 yandex-only = []
 
@@ -17,7 +22,7 @@ yandex-only = []
 windows-sys = { version = "0.59", features = [
   "Win32_Foundation", "Win32_System_LibraryLoader", "Win32_System_Threading", "Win32_System_Memory",
   "Win32_System_ProcessStatus", "Win32_System_SystemServices", "Win32_System_Diagnostics_Debug", "Win32_Security", "Win32_System_Diagnostics_ToolHelp", "Win32_System_Kernel",
-  "Win32_System_Performance", "Win32_UI_WindowsAndMessaging",
+  "Win32_System_Performance", "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_KeyboardAndMouse",
   # the DualSense read over HID (hidpad.rs)
   "Win32_Devices_HumanInterfaceDevice", "Win32_UI_Input", "Win32_Storage_FileSystem", "Win32_System_IO",
   # Windows' call ducking setting, for issue #11's diagnostics (diag.rs)

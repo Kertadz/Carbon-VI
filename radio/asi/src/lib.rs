@@ -32,6 +32,7 @@ pub mod diag;
 pub mod files;
 pub mod art;
 pub mod carbon;
+mod compat;
 #[path = "../../../src/player.rs"]
 pub mod player;
 #[cfg(not(feature = "light"))]
@@ -66,6 +67,8 @@ static mut INSTANCE: HANDLE = std::ptr::null_mut();
 
 static MOD_DATA: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
 
+const CONFIG: &str = if cfg!(feature = "light") { "CarbonVI-Light.toml" } else { "CarbonVI.toml" };
+
 fn init_data() -> bool {
     use std::os::windows::fs::MetadataExt;
     let dll = our_path();
@@ -76,14 +79,14 @@ fn init_data() -> bool {
     if !meta.is_dir() || meta.file_attributes() & 0x400 != 0 { return false; }
     if !cfg!(feature = "light") && !data.join("player.enabled").is_file() { return false; }
     for name in [
-        "CarbonVI.log", "CarbonVI-Light.log", "player.txt", "CarbonVI_spotify_volume.txt",
+        "CarbonVI.log", "CarbonVI-Light.log", carbon::PLAYER_FILE, "CarbonVI_spotify_volume.txt",
         "CarbonVI_yandex_volume.txt", "vi_radio_loudness.txt", "vi_radio_loudness.txt.tmp",
     ] {
         if let Ok(m) = std::fs::symlink_metadata(data.join(name)) {
             if !m.is_file() || m.file_attributes() & 0x400 != 0 { return false; }
         }
     }
-    let verbose = std::fs::read_to_string(data.join("CarbonVI.toml")).ok()
+    let verbose = std::fs::read_to_string(data.join(CONFIG)).ok()
         .and_then(|cfg| link::toml_bool(&cfg, "diagnostics")).unwrap_or(false);
     VERBOSE.store(verbose, Ordering::Relaxed);
     MOD_DATA.get_or_init(|| data);
@@ -98,7 +101,7 @@ static VERBOSE: AtomicBool = AtomicBool::new(false);
 static LOG_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 fn brief(msg: &str) -> bool {
     if msg.starts_with("link: song text") || msg.starts_with("link: ours=") { return false; }
-    msg.starts_with("Carbon VI") || msg.starts_with("audio:") ||
+    msg.starts_with("Carbon VI") || msg.starts_with("audio:") || msg.starts_with("art:") ||
         { let lower = msg.to_ascii_lowercase(); ["error","failed","cannot","could not","warning","panic","another vi_radio","unsupported"]
             .iter().any(|key| lower.contains(key)) }
 }
@@ -138,7 +141,7 @@ pub fn log(msg: &str) {
 
 pub fn is_player_session(id: &str) -> bool {
     let player = carbon::player();
-    player.session(id) || known_session(player).as_deref() == Some(id)
+    player.session(id) || (!cfg!(feature = "light") && known_session(player).as_deref() == Some(id))
 }
 
 /// The id kept by the phone bridge, read again every 2 s at most.
@@ -349,11 +352,16 @@ fn start_up() -> u32 { unsafe {
         return 1;
     }
     log(&format!("{edition} {} started", env!("CARGO_PKG_VERSION")));
+    compat::report();
+    if compat::conflict() {
+        RUNNING.store(false, Ordering::SeqCst);
+        return 1;
+    }
     // one active copy per game process
     let name: Vec<u16> = format!("Local\\vi_radio_{}", std::process::id()).encode_utf16().chain(Some(0)).collect();
     let h = CreateMutexW(std::ptr::null(), 0, name.as_ptr());
     if h.is_null() || GetLastError() == ERROR_ALREADY_EXISTS {
-        log("another vi_radio.dll is already active in this game; this copy stays idle");
+        log("Carbon VI [R01] Уже работает другой экземпляр радио. Оставьте один радиомод.");
         if !h.is_null() { CloseHandle(h); }
         RUNNING.store(false, Ordering::SeqCst);
         return 1;
@@ -362,7 +370,7 @@ fn start_up() -> u32 { unsafe {
     #[cfg(not(feature = "light"))]
     match deploy::prepare() {
         Ok(()) => log("Carbon VI: portable Phone Glass started"),
-        Err(e) => log(&format!("Carbon VI phone: {e}")),
+        Err(e) => log(&format!("Carbon VI [P03] Телефон недоступен. Проверьте комплект VISE и отключите дубликаты. {e}")),
     }
     carbon::enable();
     // the game image, by its code. A process with none (a launcher that also loads .asi files) never gets past this and
@@ -374,6 +382,7 @@ fn start_up() -> u32 { unsafe {
         let scan = scan_modules();
         match scan {
             Scan::Game { base, size, name, sig } => {
+                log("Carbon VI [P01] Совместимая сборка игры обнаружена. Жду готовности радио.");
                 log(&format!("game image {name} at {base:#x} size {size:#x}: code of build 1.0.2.1 ({}/{} sites)", sig.0, sig.1));
                 if let Ok(mut f) = FOUND.lock() { *f = Some((base, size)); }
                 break (base, size);
@@ -381,6 +390,7 @@ fn start_up() -> u32 { unsafe {
             Scan::Other { name, sig } => {
                 let since = *other_since.get_or_insert_with(std::time::Instant::now);
                 if since.elapsed().as_secs() >= 60 {
+                    log("Carbon VI [P02] Версия игры не подходит. Проверьте сборку 1.0.2.1. Радио остановлено.");
                     log(&format!("unsupported game build: {name} has other code ({}/{} sites of the Xbox build 1.0.2.1); \
                                   nothing patched, the radio stays as it is", sig.0, sig.1));
                     RUNNING.store(false, Ordering::SeqCst);
@@ -389,7 +399,7 @@ fn start_up() -> u32 { unsafe {
             }
             Scan::Nothing => other_since = None,
         }
-        if !waited_logged && t0.elapsed().as_secs() >= 60 { log("waiting for the game image (none loaded yet)"); waited_logged = true; }
+        if !waited_logged && t0.elapsed().as_secs() >= 60 { log("Carbon VI [P04] Не найден образ игры. Проверьте загрузку ASI в процессе игры."); waited_logged = true; }
         if !nap(1) { RUNNING.store(false, Ordering::SeqCst); return 1; }
     };
     let ts = pe_timestamp(base);
@@ -405,9 +415,15 @@ fn start_up() -> u32 { unsafe {
         let h = if st != 0 { game::station_hash(st) } else { 0 };
         log(&format!("  wheel[{i}] station {st:#x} hash {h:#010x}"));
     }
+    // Loaders may load other ASIs after our worker starts. Check again
+    // immediately before registering a station. Never unload another mod.
+    if compat::conflict() { RUNNING.store(false, Ordering::SeqCst); return 1; }
     IMAGE.store(base, Ordering::SeqCst);
     // step 2: the v1 recipe in-process
-    let Some(clone) = retry("add_station", 30, 2, || setup::add_station(r)) else { RUNNING.store(false, Ordering::SeqCst); return 1; };
+    let Some(clone) = retry("add_station", 30, 2, || setup::add_station(r)) else {
+        log("Carbon VI [R02] Не удалось добавить станцию. Проверьте версию игры и список радиомодов.");
+        RUNNING.store(false, Ordering::SeqCst); return 1;
+    };
     // the music guard first: self-contained, survives unloads (see silence.rs); covers the old 0x219a62 call-site hook too
     if let Err(e) = silence::install(base, clone) { log(&format!("silence: {e}")); }
     retry("patch_ui", 30, 2, || setup::patch_ui(r));
@@ -417,10 +433,14 @@ fn start_up() -> u32 { unsafe {
         if let Err(e) = dance::install(base, clone) { log(&format!("dance: {e}")); }
     }
     // item 3: Spotify's audio through the game's wave players (inject.rs; the link lowers Spotify's own output)
-    if let Err(e) = inject::install(base, clone) { log(&format!("inject: {e}")); }
+    if let Err(e) = inject::install(base, clone) {
+        log(&format!("Carbon VI [R03] Звук радио недоступен. Проверьте сборку игры и другие радиомоды. {e}"));
+    } else { log("Carbon VI [R00] Станция готова. Выберите Carbon VI в меню радио."); }
     // item 5: the dance follows the Spotify song's tempo (beat.rs captures Spotify's audio, and feeds inject's ring)
     beat::start();
-    if cfg!(feature = "light") { link::start(); }
+    // A station restored by the game should play even before the wheel opens.
+    if let Err(e) = songs::install(base) { log(&format!("Carbon VI metadata: {e}")); }
+    link::start();
     // step 3: the wheel icon (embedded PNG, optionally overridden by icon_rgba.bin next to the DLL); 1/2/8 = not there yet.
     // The slot swap follows in the loop at the end (icon::keep).
     retry("icon", 24, 5, || match icon::vi_icon_install(std::ptr::null()) {
@@ -428,11 +448,6 @@ fn start_up() -> u32 { unsafe {
         rc @ (1 | 2 | 8) => Err(format!("install returned {rc}")),
         rc => { log(&format!("icon install failed: {rc} (not retried)")); Ok(()) }
     });
-    // step 4: song title + artist on the wheel
-    if !cfg!(feature = "light") {
-        if let Err(e) = songs::install(base) { log(&format!("Carbon VI metadata: {e}")); }
-        link::start();
-    }
     // from here on: keep our icon in The Vault's slot (the game streams that icon in when the wheel first shows our
     // row, and may stream it again later) until an unload asks us to stop (vi_link_stop -> QUIT)
     while !QUIT.load(Ordering::SeqCst) {

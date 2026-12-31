@@ -25,13 +25,22 @@ Close the game. Back up `mods/CarbonVI/CarbonVI.toml` and `mods/CarbonVI/VISE/sc
 
 For another port use its existing x64 ASI directory. A read-only layout report is available with `./CarbonVI/check-port.ps1` from mods in PowerShell. Use `-Path` for a custom data root or exact mods folder, or `-Suspect` for the default. File checks cannot certify audio, input, or Phone Glass. Unknown builds have no radio support. To override input locally, place a compatible bindings.ini inside mods/CarbonVI.
 
+### Tequila Native
+
+Full editions request the original UI lock for VISE by setting `LARP_TTAS_SPINFIX=0` inside the game process. This can affect CPU performance. An explicit launcher value takes priority. To opt out, set `tequila_phone_compat = false` in `mods/CarbonVI/CarbonVI.toml`. Light leaves this setting alone.
+
+After entering the game, check the latest session in `mods/CarbonVI/VISE/vise.log` for `phone=ready` and `Carbon VI: phone app registered`. Only one VISE runtime should be active.
+
 ### Official VISE 1.2.1 packages
 
 The ZIP marked VISE-1.2.1 uses the official calibrated phone rectangle instead of the custom 3D Phone Glass extension. If the launcher cannot display the icon, press F8 to open the player and F8 to close it. Keep the included vise-menu.asi enabled for external HUD rendering with frame generation. Keep one VISE runtime active.
 
 **Suspect Classic 3.1.0 and VISE 1.2.1.** If the latest Suspect log reports `SUSPECT_TTAS_SPINFIX active` and VISE reports `signature mismatch phone.lock`, close the game and launcher completely. With Classic selected and `Suspect-Launcher.exe` on your desktop, try `mods/CarbonVI/Start-Suspect-VISE.cmd`. It requests `SUSPECT_TTAS_SPINFIX=0` for that launcher session only. The launcher may override it. This can affect CPU performance. Once the game loads, run `Check-Suspect-VISE.cmd` and check the log timestamp. READY means the phone app was registered. Use the usual shortcut to go back to normal after quitting both processes.
 
-### Settings in 1.2.0
+### Settings in 1.3.0
+
+- Set `album_art = false` in `mods/CarbonVI/CarbonVI.toml` to keep the station logo. The default shows available cover art. Enable automatic player selection in Duo's playback settings.
+- Open `mods/CarbonVI/Check-Carbon-VI.exe` to discover common installation paths and inspect the last launch. You can also drop a mods folder onto it. The report is in Russian. `P02` means unsupported build, `P03` phone unavailable, `R01` duplicate radio, `A01` missing desktop session and `A02` reconnecting audio. For `V01–V03` check your Windows app mixer.
 
 - My music shows up to 15 recent songs per service in this session. The list is read-only. Add to favorites requires an explicit add action on the desktop playback bar.
 - Playback has autoplay and a 15–90 minute timer. The timer pauses the selected service even with the phone closed, while the mod is running. Duo can follow a single recognized playing service. Manual selection overrides it for 30 seconds.
@@ -73,13 +82,22 @@ Carbon VI хранит настройки, журналы, данные восс
 
 На других портах используйте штатную папку модов ASI x64. Для проверки запустите в PowerShell из папки mods команду `./CarbonVI/check-port.ps1`. Параметр `-Path` задаёт папку данных или точную папку mods, а `-Suspect` выбирает стандартный путь. Проверка только читает файлы. Звук и интерфейс проверяются отдельно в игре. Для собственных клавиш можно положить совместимый bindings.ini в mods/CarbonVI.
 
+### Tequila Native
+
+В полной версии Carbon VI задаёт `LARP_TTAS_SPINFIX=0` на время работы игры, чтобы VISE мог подключить приложение к телефону. Это может повлиять на нагрузку процессора. Явная настройка лаунчера имеет приоритет. Для отключения укажите `tequila_phone_compat = false` в `mods/CarbonVI/CarbonVI.toml`. Light эту настройку не меняет.
+
+После загрузки игры в свежем логе `mods/CarbonVI/VISE/vise.log` проверьте строки `phone=ready` и `Carbon VI: phone app registered`. Одновременно должен работать только один экземпляр VISE.
+
 ### Комплекты с официальной VISE 1.2.1
 
 В сборках с пометкой VISE-1.2.1 плеер рисуется в области экрана телефона, которую задаёт VISE. Эта область может не совпадать с наклоном 3D-модели. Если иконка недоступна, F8 открывает и закрывает отдельную панель плеера. При генерации кадров для показа плеера нужен вложенный компонент vise-menu.asi. Одновременно должен работать один экземпляр VISE.
 
 **Suspect Classic 3.1.0 и VISE 1.2.1.** Если в свежем логе Suspect есть `SUSPECT_TTAS_SPINFIX active`, а в VISE есть `signature mismatch phone.lock`, полностью закрой игру и лаунчер. Выбери Classic заранее. Если `Suspect-Launcher.exe` лежит на рабочем столе, попробуй `mods/CarbonVI/Start-Suspect-VISE.cmd`. Этот способ передаёт `SUSPECT_TTAS_SPINFIX=0` только на время запуска лаунчера. Лаунчер может проигнорировать параметр. Отключение оптимизации может повлиять на производительность процессора. После загрузки игры открой `Check-Suspect-VISE.cmd` и проверь время лога. READY означает, что приложение зарегистрировано. Для возврата к обычному режиму закрой игру и лаунчер, затем используй привычный ярлык.
 
-### Настройки в 1.2.0
+### Настройки в 1.3.0
+
+- Чтобы оставить логотип станции вместо обложки, задайте `album_art = false` в `mods/CarbonVI/CarbonVI.toml`. В полной Duo автовыбор плеера включается в настройках воспроизведения.
+- Откройте `mods/CarbonVI/Check-Carbon-VI.exe` для поиска установок и проверки последнего запуска. Можно перетащить на него папку mods. Код `P02` означает несовместимую сборку, `P03` — недоступный телефон, `R01` — второй радиомод, `A01` — отсутствие медиасеанса, `A02` — попытку вернуть звук. При `V01–V03` проверьте микшер Windows.
 
 - В «Моей музыке» доступны последние 15 треков каждого сервиса за сеанс. Историю можно просматривать. Для добавления в избранное плеер должен предоставлять отдельную команду добавления на панели текущего трека.
 - В «Воспроизведении» есть автозапуск, таймер на 15–90 минут и автовыбор в Duo. Таймер ставит текущий плеер на паузу при закрытом телефоне, пока работает мод. Автовыбор срабатывает, когда играет один распознанный сервис. Выбор вручную имеет приоритет 30 секунд.

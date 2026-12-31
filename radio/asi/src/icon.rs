@@ -180,7 +180,7 @@ unsafe fn art(image: usize) {
     a.at = Some(Instant::now());
     let Some((hash, px)) = want else {
         a.shown = None;
-        if TEX.swap(icon, Ordering::SeqCst) != icon { log("icon: no cover: the Spotify icon again"); }
+        if TEX.swap(icon, Ordering::SeqCst) != icon { log("art: station logo restored"); }
         return;
     };
     a.uses += 1;
@@ -215,7 +215,7 @@ unsafe fn art(image: usize) {
     c.hash = 0; c.tex = 0;
     std::ptr::copy_nonoverlapping(px.as_ptr(), c.buf as *mut u8, PIXELS);
     let t = create_over(image, c.buf);
-    if t == 0 || view_record(t) == 0 { log("icon: cover texture/view not ready; not cached, the wheel keeps what it shows"); return; }
+    if t == 0 || view_record(t) == 0 { log("art: wheel texture unavailable, will retry"); return; }
     *c = Cover { hash, buf: c.buf, tex: t, used: now };
     a.shown = Some(hash);
     TEX.store(t, Ordering::SeqCst);
@@ -306,8 +306,11 @@ pub unsafe fn keep(image: usize) {
     if left != 0 {
         let now = steer_view(rq(t + 0x28), left, record);
         VIEW_RECORD.store(now, Ordering::SeqCst);
-        if now == 0 { log("icon: our texture's view changed under us; not writing to it again"); }
-        else if now != left { log(&format!("icon: live view -> descriptor {record:#x} (content {content:#x})")); }
+        if now == 0 { log("art: wheel released the view, waiting for a new slot"); }
+        else if now != left {
+            if content != t { log("art: cover applied to wheel"); }
+            log(&format!("icon: live view -> descriptor {record:#x} (content {content:#x})"));
+        }
     }
     if e == 0 {
         // the game's own texture (vi_icon_remove puts it back); not one of ours
@@ -487,8 +490,9 @@ mod tests {
         let path = dir.join("icon_rgba.bin");
         let built_in = load_pixels(&path).expect("missing override uses embedded PNG on a fresh thread");
         assert_eq!(built_in.len(), PIXELS);
-        // The violet mark must remain legible on the dark wheel and keep transparent corners.
-        assert!(built_in.chunks_exact(4).any(|p| p[2] > 170 && p[2] > p[1].saturating_add(30) && p[3] > 220));
+        // Both editions use the same green/silver mark as the phone.
+        assert_eq!(built_in, crate::art::decode_icon(include_bytes!("../../../scripts/carbon_vi/icon.png")).unwrap().unwrap());
+        assert!(built_in.chunks_exact(4).any(|p| p[1] > 170 && p[1] > p[0] && p[3] > 220));
         assert!(built_in.chunks_exact(4).any(|p| p[3] < 16));
         let custom = vec![37; PIXELS];
         std::fs::write(&path, &custom).unwrap();

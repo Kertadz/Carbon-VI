@@ -1,6 +1,5 @@
-//! The song's album cover as the wheel icon (`album_art = true` in vi_radio.toml; off by default). The media session
-//! gives Spotify's cover as a thumbnail stream; it is decoded, cropped to the middle square, scaled to 256x256 RGBA and
-//! handed to icon.rs, which shows it in place of the Spotify icon. A song with no cover shows the Spotify icon.
+//! The selected desktop player's cover replaces the Carbon VI logo on the wheel.
+//! Copy the media thumbnail into memory before decoding it to 256x256 RGBA.
 //!
 //! Spotify can update the thumbnail a moment after the title, so each song's cover is read at once and then several
 //! times in its first seconds (FETCH_AT). A read only decodes when the thumbnail's bytes differ from the last decoded
@@ -43,7 +42,7 @@ impl Decoder {
                 let image = thumbnail(&props).and_then(|t| match t {
                     None => Ok(None),
                     Some((raw,_)) if shown == Some(raw) => Ok(Some(None)),
-                    Some((raw,stream)) => Ok(decode(&stream,true)?.map(|px| Some((raw,px)))),
+                    Some((raw,bytes)) => Ok(decode_bytes(&bytes,true)?.map(|px| Some((raw,px)))),
                 }).map_err(|e| e.to_string());
                 let _ = out.try_send((id,image,last));
             }
@@ -81,6 +80,7 @@ impl Art {
         self.key.clear();
         self.started = None;
         self.decoded = None;
+        self.last_err.clear();
         if self.on && crate::icon::art_target().is_some() {
             crate::icon::show_art(None);
         }
@@ -108,6 +108,7 @@ impl Art {
             match result {
                 Ok(Some(Some((raw,px)))) => {
                     let h = hash(&px);
+                    self.last_err.clear();
                     self.decoded = Some((raw,h));
                     if crate::icon::art_target() != Some(h) { crate::icon::show_art(Some((h,px))); }
                 }
@@ -116,14 +117,21 @@ impl Art {
                     if let Err(e) = other {
                         if self.last_err != e { log(&format!("art: cover not read: {e}")); self.last_err = e; }
                     }
-                    if last && crate::icon::art_target().is_some() { crate::icon::show_art(None); }
+                    // clear() already restored the logo on a song change.
+                    // A transient failure refreshing THIS track must never
+                    // overwrite a cover we successfully decoded earlier.
+                    if last && self.decoded.is_none() && self.last_err.is_empty() {
+                        self.last_err = "missing".into();
+                        log("art: no thumbnail yet, keeping station logo");
+                    }
                 }
             }
         }
         let Some(start) = self.started else { return };
         if self.next >= FETCH_AT.len() {
             // Recover from delayed artwork without polling the thumbnail every tick.
-            if start.elapsed() < Duration::from_secs(20) { return; }
+            let delay = if self.decoded.is_none() || crate::icon::art_target().is_none() { 3 } else { 20 };
+            if start.elapsed() < Duration::from_secs(delay) { return; }
             self.started = Some(Instant::now());
             self.next = FETCH_AT.len() - 1;
         } else if start.elapsed() < FETCH_AT[self.next] { return; }
@@ -137,8 +145,9 @@ impl Art {
     }
 }
 
-/// The session's thumbnail: a hash of its bytes and the stream (None: the song has no cover).
-fn thumbnail(props: &Props) -> windows::core::Result<Option<(u64, IRandomAccessStream)>> {
+/// Read the media stream only once. Some providers do not support
+/// rewinding a stream after its reader reached the end.
+fn thumbnail(props: &Props) -> windows::core::Result<Option<(u64, Vec<u8>)>> {
     let Ok(thumb) = props.Thumbnail() else { return Ok(None) }; // no thumbnail: the call fails or gives null
     let stream = thumb.OpenReadAsync()?.join()?;
     let size = stream.Size()?;
@@ -149,10 +158,9 @@ fn thumbnail(props: &Props) -> windows::core::Result<Option<(u64, IRandomAccessS
     if u64::from(n) != size { return Ok(None); }
     let mut bytes = vec![0u8; n as usize];
     reader.ReadBytes(&mut bytes)?;
-    let _ = reader.DetachStream(); // the reader must not close the stream when it goes
     let mut h: u64 = 0xcbf29ce484222325;
     for &b in &bytes { h = (h ^ b as u64).wrapping_mul(0x100000001b3); }
-    Ok(Some((h, stream.cast()?)))
+    Ok(Some((h, bytes)))
 }
 
 /// Decode the built-in station PNG on the calling thread, preserving its transparency.
@@ -173,12 +181,16 @@ pub(crate) fn decode_icon(bytes: &[u8]) -> windows::core::Result<Option<Vec<u8>>
     struct Apartment;
     impl Drop for Apartment { fn drop(&mut self) { unsafe { CoUninitialize(); } } }
     let _apartment = Apartment;
+    decode_bytes(bytes, false)
+}
+
+fn decode_bytes(bytes: &[u8], opaque: bool) -> windows::core::Result<Option<Vec<u8>>> {
     let stream = InMemoryRandomAccessStream::new()?;
     let writer = DataWriter::CreateDataWriter(&stream)?;
     writer.WriteBytes(bytes)?;
     writer.StoreAsync()?.join()?;
     writer.DetachStream()?;
-    decode(&stream.cast()?, false)
+    decode(&stream.cast()?, opaque)
 }
 
 /// A picture as 256x256 RGBA8, row-major (None: no usable picture).
@@ -237,6 +249,16 @@ mod tests {
     }
 
     #[test]
+    fn cover_uses_owned_bytes_and_is_opaque() {
+        use windows::Win32::System::Com::{CoInitializeEx,CoUninitialize,COINIT_MULTITHREADED};
+        unsafe { CoInitializeEx(None,COINIT_MULTITHREADED).ok().unwrap(); }
+        let px = decode_bytes(include_bytes!("../../assets/icon.png"), true).unwrap().unwrap();
+        assert_eq!(px.len(), crate::icon::PIXELS);
+        assert!(px.chunks_exact(4).all(|pixel| pixel[3] == 255));
+        unsafe { CoUninitialize(); }
+    }
+
+    #[test]
     fn crops_to_the_middle_square() {
         assert_eq!(crop(300, 300), (256, 256, 0, 0));
         assert_eq!(crop(640, 640), (256, 256, 0, 0));
@@ -270,9 +292,9 @@ mod live {
             if !s.SourceAppUserModelId().unwrap().to_string().to_lowercase().contains("spotify") { continue; }
             let p = s.TryGetMediaPropertiesAsync().unwrap().join().unwrap();
             let t0 = std::time::Instant::now();
-            let (raw, stream) = super::thumbnail(&p).unwrap().expect("a thumbnail");
+            let (raw, bytes) = super::thumbnail(&p).unwrap().expect("a thumbnail");
             let t1 = t0.elapsed();
-            let px = super::decode(&stream, true).unwrap();
+            let px = super::decode_bytes(&bytes, true).unwrap();
             println!("{} / {}: bytes hash {raw:#x} read in {t1:?}; {:?} decoded in {:?}", p.Title().unwrap(), p.Artist().unwrap(),
                      px.as_ref().map(|v| v.len()), t0.elapsed() - t1);
             let (raw2, _) = super::thumbnail(&p).unwrap().unwrap();

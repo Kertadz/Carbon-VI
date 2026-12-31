@@ -16,20 +16,35 @@ if ($Offline) { $env:CARGO_NET_OFFLINE='true' }
 $staging=Join-Path $env:CARGO_TARGET_DIR ('radio-packages-'+[guid]::NewGuid().ToString('N'))
 $release=Join-Path $env:CARGO_TARGET_DIR 'release'
 New-Item -ItemType Directory -Force $Artifacts | Out-Null
+cargo test --manifest-path radio/asi/Cargo.toml --locked --bin Check-Carbon-VI | Out-Host
+if ($LASTEXITCODE) { throw 'Port checker tests failed' }
+cargo build --manifest-path radio/asi/Cargo.toml --locked --release --bin Check-Carbon-VI | Out-Host
+if ($LASTEXITCODE) { throw 'Port checker build failed' }
+$checker = Join-Path $release 'Check-Carbon-VI.exe'
 
-$lightChecksum = foreach ($lightService in "Spotify", "Yandex") {
-    $lightFeatures = if ($lightService -eq "Yandex") { "light,yandex-only" } else { "light" }
+$lightChecksum = foreach ($lightService in "Spotify", "Yandex", "Duo") {
+    $lightFeatures = switch ($lightService) {
+        "Yandex" { "light,yandex-only" }
+        "Duo" { "light-duo" }
+        default { "light" }
+    }
+    cargo test --manifest-path radio/asi/Cargo.toml --locked --lib --features $lightFeatures | Out-Host
+    if ($LASTEXITCODE) { throw "Light $lightService tests failed" }
     cargo build --manifest-path radio/asi/Cargo.toml --locked --release --lib --features $lightFeatures | Out-Host
     if ($LASTEXITCODE) { throw "Light $lightService build failed" }
     $lightStage = Join-Path $staging "light-$lightService"
     $lightData = Join-Path $lightStage 'CarbonVI-Light'
     New-Item -ItemType Directory -Force (Join-Path $lightData 'radio') | Out-Null
     Copy-Item -LiteralPath (Join-Path $release 'carbon_radio.dll') -Destination (Join-Path $lightStage 'CarbonVI-Light.asi')
+    Copy-Item -LiteralPath 'CarbonVI-Light.toml' -Destination $lightStage
     Copy-Item -LiteralPath 'docs/INSTALL-LIGHT.md','LICENSE' -Destination $lightData
     New-Item -ItemType Directory -Force (Join-Path $lightData 'licenses') | Out-Null
     Copy-Item -LiteralPath 'licenses/Radio-dependencies.txt','licenses/windows-sys-MIT.txt','licenses/LimPack.txt','licenses/c4k3ss.txt' -Destination (Join-Path $lightData 'licenses')
     Copy-Item -LiteralPath 'radio/NOTICE.md','radio/LICENSE' -Destination (Join-Path $lightData 'radio')
-    $lightName = if ($lightService -eq "Yandex") { "Carbon-VI-v$version-Windows-x64-Light-Yandex.zip" } else { "Carbon-VI-v$version-Windows-x64-Light.zip" }
+    Copy-Item -LiteralPath 'tools/check-port.ps1',$checker -Destination $lightData
+    Set-Content -LiteralPath "$lightData/edition.txt" -Value "Carbon VI $version Light $lightService" -Encoding ascii
+    $suffix = if ($lightService -eq 'Spotify') { '' } else { "-$lightService" }
+    $lightName = "Carbon-VI-v$version-Windows-x64-Light$suffix.zip"
     $lightZip = Join-Path $Artifacts $lightName
     Compress-Archive -Path "$lightStage/*" -DestinationPath $lightZip -Force
     $lightHash = (Get-FileHash -LiteralPath $lightZip -Algorithm SHA256).Hash.ToLowerInvariant()
@@ -75,7 +90,7 @@ $hashes = foreach ($edition in 'Spotify','Yandex','Duo') {
     New-Item -ItemType Directory -Force $data | Out-Null
     Copy-Item -LiteralPath (Join-Path $release 'carbon_radio.dll') -Destination (Join-Path $base 'CarbonVI.asi')
     Copy-Item -LiteralPath 'CarbonVI.toml' -Destination $data
-    Copy-Item -LiteralPath 'docs/INSTALL.md','tools/check-port.ps1','CHANGELOG.md','LICENSE','licenses' -Destination $data -Recurse
+    Copy-Item -LiteralPath 'docs/INSTALL.md','tools/check-port.ps1',$checker,'CHANGELOG.md','LICENSE','licenses' -Destination $data -Recurse
     New-Item -ItemType Directory -Force (Join-Path $data 'radio') | Out-Null
     Copy-Item -LiteralPath 'radio/NOTICE.md','radio/LICENSE' -Destination (Join-Path $data 'radio')
     Set-Content -LiteralPath (Join-Path $data 'player.enabled') -Encoding ASCII -Value "Carbon VI $version $edition"
@@ -128,8 +143,8 @@ $hashes = foreach ($edition in 'Spotify','Yandex','Duo') {
 $sourceName = "Carbon-VI-v$version-Source.zip"
 $sourceZip = Join-Path $Artifacts $sourceName
 $stageSource = Join-Path $staging 'source'
-$sourceEntries = @('.github','.gitignore','docs','licenses','radio','scripts','src','tests','tools',
-    'CarbonVI.toml','Cargo.toml','Cargo.lock','CHANGELOG.md','LICENSE','package.ps1',
+$sourceEntries = @('.github','.gitignore','.mailmap','.portwatch','docs','licenses','radio','scripts','src','tests','tools',
+    'CarbonVI.toml','CarbonVI-Light.toml','Cargo.toml','Cargo.lock','CHANGELOG.md','LICENSE','package.ps1',
     'README.md','README_RU.md','RELEASE_NOTES.md')
 foreach ($entry in $sourceEntries) {
     $item = Get-Item -LiteralPath $entry -Force
