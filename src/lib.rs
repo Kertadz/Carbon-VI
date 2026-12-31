@@ -6,6 +6,7 @@ use std::sync::{mpsc, Mutex};
 mod client;
 mod cover;
 mod engine;
+mod favorites;
 mod input;
 mod player;
 mod radio;

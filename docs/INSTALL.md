@@ -37,12 +37,13 @@ The ZIP marked VISE-1.2.1 uses the official calibrated phone rectangle instead o
 
 **Suspect Classic 3.1.0 and VISE 1.2.1.** If the latest Suspect log reports `SUSPECT_TTAS_SPINFIX active` and VISE reports `signature mismatch phone.lock`, close the game and launcher completely. With Classic selected and `Suspect-Launcher.exe` on your desktop, try `mods/CarbonVI/Start-Suspect-VISE.cmd`. It requests `SUSPECT_TTAS_SPINFIX=0` for that launcher session only. The launcher may override it. This can affect CPU performance. Once the game loads, run `Check-Suspect-VISE.cmd` and check the log timestamp. READY means the phone app was registered. Use the usual shortcut to go back to normal after quitting both processes.
 
-### Settings in 1.3.0
+### Settings in 1.4.0
 
 - Set `album_art = false` in `mods/CarbonVI/CarbonVI.toml` to keep the station logo. The default shows available cover art. Enable automatic player selection in Duo's playback settings.
 - Open `mods/CarbonVI/Check-Carbon-VI.exe` to discover common installation paths and inspect the last launch. You can also drop a mods folder onto it. The report is in Russian. `P02` means unsupported build, `P03` phone unavailable, `R01` duplicate radio, `A01` missing desktop session and `A02` reconnecting audio. For `V01–V03` check your Windows app mixer.
 
-- My music shows up to 15 recent songs per service in this session. The list is read-only. Add to favorites requires an explicit add action on the desktop playback bar.
+- My music shows up to 15 recent songs per service in this session. The list is read-only. Use the heart beside Settings to add the current track to the selected service. From Play press Up twice, then Right twice in Duo or once in a single-service edition, and confirm. A filled heart means the app confirmed the like. “Sent to player” means the command was sent without confirmation. Open the desktop app window if no safe add control is available. The mod never stores a local favorites list.
+- **Settings → Appearance** offers Glass, AMOLED with a black background and Classic with stereo keys and decorative level meters. Turning off animations freezes the meters.
 - Playback has autoplay and a 15–90 minute timer. The timer pauses the selected service even with the phone closed, while the mod is running. Duo can follow a single recognized playing service. Manual selection overrides it for 30 seconds.
 - Themes, animations, Direct permission and autoplay are stored per service. When available, the actual player volume wins. Detailed Carbon VI logging requires diagnostics = true. Rotation keeps one previous log at 512 KiB. VISE logs rotate on startup.
 
@@ -94,12 +95,13 @@ Carbon VI хранит настройки, журналы, данные восс
 
 **Suspect Classic 3.1.0 и VISE 1.2.1.** Если в свежем логе Suspect есть `SUSPECT_TTAS_SPINFIX active`, а в VISE есть `signature mismatch phone.lock`, полностью закрой игру и лаунчер. Выбери Classic заранее. Если `Suspect-Launcher.exe` лежит на рабочем столе, попробуй `mods/CarbonVI/Start-Suspect-VISE.cmd`. Этот способ передаёт `SUSPECT_TTAS_SPINFIX=0` только на время запуска лаунчера. Лаунчер может проигнорировать параметр. Отключение оптимизации может повлиять на производительность процессора. После загрузки игры открой `Check-Suspect-VISE.cmd` и проверь время лога. READY означает, что приложение зарегистрировано. Для возврата к обычному режиму закрой игру и лаунчер, затем используй привычный ярлык.
 
-### Настройки в 1.3.0
+### Настройки в 1.4.0
 
 - Чтобы оставить логотип станции вместо обложки, задайте `album_art = false` в `mods/CarbonVI/CarbonVI.toml`. В полной Duo автовыбор плеера включается в настройках воспроизведения.
 - Откройте `mods/CarbonVI/Check-Carbon-VI.exe` для поиска установок и проверки последнего запуска. Можно перетащить на него папку mods. Код `P02` означает несовместимую сборку, `P03` — недоступный телефон, `R01` — второй радиомод, `A01` — отсутствие медиасеанса, `A02` — попытку вернуть звук. При `V01–V03` проверьте микшер Windows.
 
-- В «Моей музыке» доступны последние 15 треков каждого сервиса за сеанс. Историю можно просматривать. Для добавления в избранное плеер должен предоставлять отдельную команду добавления на панели текущего трека.
+- В «Моей музыке» доступны последние 15 треков каждого сервиса за сеанс. Историю можно просматривать. Сердечко рядом с настройками добавляет текущий трек в выбранный сервис. От кнопки воспроизведения нажмите дважды вверх, затем дважды вправо в Duo или один раз вправо в отдельной версии и подтвердите выбор. Заполненное сердце означает подтверждение плеера. «Запрос отправлен» означает, что подтверждения нет. Если кнопка недоступна, откройте окно приложения на ПК. Локальный список избранного не создаётся.
+- В разделе **Настройки → Оформление** доступны Glass, AMOLED с чёрным фоном и Classic с клавишами стереосистемы и декоративными индикаторами. Индикаторы можно остановить, отключив анимации.
 - В «Воспроизведении» есть автозапуск, таймер на 15–90 минут и автовыбор в Duo. Таймер ставит текущий плеер на паузу при закрытом телефоне, пока работает мод. Автовыбор срабатывает, когда играет один распознанный сервис. Выбор вручную имеет приоритет 30 секунд.
 - Тема, анимации, разрешение прямого режима и автозапуск хранятся отдельно для каждого сервиса. При синхронизации приоритет у громкости в плеере. Для подробного журнала включите diagnostics = true. После 512 КиБ сохраняется одна предыдущая копия журнала. Журнал VISE проверяется при запуске.
 

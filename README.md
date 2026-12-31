@@ -36,9 +36,13 @@ Carbon VI brings Spotify and Yandex Music desktop controls to the in-game phone 
 - Both outputs sync with the accessible player volume slider and fall back to the Windows per-app mixer.
 - Navigate with your keyboard, Xbox controller, or DualSense. The interface supports English and Russian.
 
-## New in 1.3.0
+## New in 1.4.0
 
-Light Duo follows the active player. Hold **Ctrl + Shift** and press **← / →** to skip tracks, **↑ / ↓** for radio volume or **P** to switch players. Run `Check-Carbon-VI.exe` inside the mod folder to find installations and check the last startup. Both editions check for known radio conflicts, retry lost audio and keep a recovery record for the desktop volume.
+Use the **heart** beside Settings to add the current track to Spotify or Yandex Music. A filled heart means the app confirmed the like. **Settings → Appearance** offers Glass, AMOLED and Classic. Radio and Direct now reconnect to the desktop volume slider after a window change.
+
+![Phone theme preview with sample tracks, from left to right — Glass, AMOLED, Classic](docs/media/phone-themes.png)
+
+[Light downloads and shortcuts](https://github.com/Kertadz/Carbon-VI/releases/tag/v1.3.0)
 
 ## Compatibility
 

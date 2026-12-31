@@ -40,10 +40,10 @@ pub fn controller() -> u64 {
     let f: extern "system" fn() -> u64 = unsafe { std::mem::transmute(addr) };
     f()
 }
-pub fn session_volume(player: crate::player::Player, level: Option<u32>) -> Option<u32> {
+pub fn session_volume(player: crate::player::Player, level: u32) -> Option<u32> {
     let addr = export(b"carbon_vi_session_volume\0")?;
     let f: extern "system" fn(u32, u32) -> u32 = unsafe { std::mem::transmute(addr) };
-    let value = f(player as u32, level.unwrap_or(101));
+    let value = f(player as u32, level);
     (value <= 100).then_some(value)
 }
 

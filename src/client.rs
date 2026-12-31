@@ -1,11 +1,11 @@
-//! Only the controls on Spotify Desktop's playback bar. No keyboard injection or window activation.
+//! Desktop playback controls. No keyboard injection or window activation.
 use windows::core::{Interface, BSTR};
 use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER};
 use windows::Win32::System::Variant::VARIANT;
 use windows::Win32::UI::Accessibility::*;
 
 pub(crate) struct Client {
-    automation: IUIAutomation,
+    pub(crate) automation: IUIAutomation,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -56,63 +56,71 @@ impl Client {
         }
     }
 
-    // Only named volume sliders in windows belonging to the selected player.
-    // Avoid seek bars and the system-wide output control.
-    pub(crate) fn volume_slider(&self, player: crate::player::Player) -> Option<IUIAutomationRangeValuePattern> {
-        unsafe {
-            let filter = self.automation.CreatePropertyCondition(
-                UIA_ControlTypePropertyId, &VARIANT::from(UIA_SliderControlTypeId.0)
-            ).ok()?;
-            for hwnd in crate::smtc::player_windows(player) {
-                let Ok(window) = self.automation.ElementFromHandle(hwnd) else { continue };
-                let Ok(sliders) = window.FindAll(TreeScope_Descendants, &filter) else { continue };
-                for i in 0..sliders.Length().unwrap_or(0).min(32) {
-                    let Ok(slider) = sliders.GetElement(i) else { continue };
-                    let name = slider.CurrentName().map(|n| n.to_string()).unwrap_or_default();
-                    let id = slider.CurrentAutomationId().map(|v| v.to_string()).unwrap_or_default();
-                    if !is_volume(&name, &id) { continue; }
-                    let Ok(range) = slider.GetCurrentPatternAs::<IUIAutomationRangeValuePattern>(
-                        UIA_RangeValuePatternId
-                    ) else { continue };
-                    if range.CurrentIsReadOnly().is_ok_and(|v| !v.as_bool()) {
-                        return Some(range);
-                    }
+    // Electron sometimes labels only the mute button next to the volume slider.
+    // Inspect a small, single-slider group, never the entire window for a mute label.
+    unsafe fn beside_mute(&self, slider: &IUIAutomationElement, filter: &IUIAutomationCondition) -> Option<bool> {
+        let walker = self.automation.ControlViewWalker().ok()?;
+        let button = self.automation.CreatePropertyCondition(
+            UIA_ControlTypePropertyId, &VARIANT::from(UIA_ButtonControlTypeId.0)).ok()?;
+        let mut group = slider.clone();
+        for _ in 0..3 {
+            group = walker.GetParentElement(&group).ok()?;
+            if group.FindAll(TreeScope_Descendants, filter).ok()?.Length().ok()? != 1 { return Some(false); }
+            let buttons = group.FindAll(TreeScope_Descendants, &button).ok()?;
+            let count = buttons.Length().ok()?;
+            if count > 4 { break; }
+            for i in 0..count {
+                let name = buttons.GetElement(i).ok()?.CurrentName().ok()?.to_string();
+                if matches!(name.trim().to_lowercase().as_str(),
+                    "mute" | "unmute" | "mute sound" | "unmute sound" |
+                    "выключить звук" | "отключить звук" | "включить звук" | "убрать звук") {
+                    return Some(true);
                 }
             }
         }
         None
     }
 
-    // Only an explicit add action on the current-song bar is safe.
-    // Generic hearts, playlist rows and toggles may remove a previous like.
-    pub fn favorite(&self, player: crate::player::Player, epoch: u32) -> bool {
-        let find = || -> Option<IUIAutomationInvokePattern> {
-            unsafe {
-                let condition = self.automation.CreatePropertyCondition(
-                    UIA_ControlTypePropertyId, &VARIANT::from(UIA_GroupControlTypeId.0)).ok()?;
-                let buttons = self.automation.CreatePropertyCondition(
-                    UIA_ControlTypePropertyId, &VARIANT::from(UIA_ButtonControlTypeId.0)).ok()?;
-                for hwnd in crate::smtc::player_windows(player) {
-                    let groups = self.automation.ElementFromHandle(hwnd).ok()?
-                        .FindAll(TreeScope_Descendants, &condition).ok()?;
-                    for i in 0..groups.Length().ok()?.min(128) {
-                        let group = groups.GetElement(i).ok()?;
-                        if !matches!(group.CurrentName().ok()?.to_string().to_lowercase().as_str(),
-                            "now playing" | "now playing bar" | "player controls" | "сейчас играет" |
-                            "текущий трек" | "элементы управления плеером" | "плеер") { continue; }
-                        let items = group.FindAll(TreeScope_Descendants, &buttons).ok()?;
-                        for j in 0..items.Length().ok()?.min(32) {
-                            let item = items.GetElement(j).ok()?;
-                            if add_action(&item.CurrentName().ok()?.to_string()) && item.CurrentIsEnabled().ok()?.as_bool() {
-                                return item.GetCurrentPatternAs(UIA_InvokePatternId).ok();
-                            }
-                        }
+    pub(crate) fn volume_slider(&self, player: crate::player::Player) -> Option<IUIAutomationRangeValuePattern> {
+        unsafe {
+            let mut candidates = Vec::new();
+            let filter = self.automation.CreatePropertyCondition(
+                UIA_ControlTypePropertyId, &VARIANT::from(UIA_SliderControlTypeId.0)
+            ).ok()?;
+            for hwnd in crate::smtc::player_windows(player) {
+                let Ok(window) = self.automation.ElementFromHandle(hwnd) else { continue };
+                let Ok(sliders) = window.FindAll(TreeScope_Descendants, &filter) else { continue };
+                let mut position = false;
+                let mut unnamed = Vec::new();
+                for i in 0..sliders.Length().unwrap_or(0).min(32) {
+                    let Ok(slider) = sliders.GetElement(i) else { continue };
+                    let name = slider.CurrentName().map(|n| n.to_string()).unwrap_or_default();
+                    let id = slider.CurrentAutomationId().map(|v| v.to_string()).unwrap_or_default();
+                    let Ok(range) = slider.GetCurrentPatternAs::<IUIAutomationRangeValuePattern>(
+                        UIA_RangeValuePatternId
+                    ) else { continue };
+                    let (Ok(lo),Ok(hi)) = (range.CurrentMinimum(),range.CurrentMaximum()) else {continue};
+                    if !lo.is_finite() || !hi.is_finite() || hi <= lo { continue; }
+                    position |= is_position(&name, &id) || (lo == 0.0 && hi >= 10_000.0);
+                    if !range.CurrentIsReadOnly().is_ok_and(|v| !v.as_bool()) { continue; }
+                    if is_volume(&name, &id) { return Some(range); }
+                    if name.trim().is_empty() && !excluded(&id) && lo == 0.0 && (hi == 1.0 || hi == 100.0) {
+                        unnamed.push((slider,range,hi));
+                    }
+                }
+                let single = unnamed.len() == 1;
+                for (slider,range,hi) in unnamed {
+                    // Spotify uses milliseconds for seeking and 0..1 for volume.
+                    // A second normalized control makes that inference ambiguous.
+                    if self.beside_mute(&slider, &filter) == Some(true)
+                        || inferred_volume(player, hi, single, position) {
+                        candidates.push(range);
                     }
                 }
             }
-            None
-        };
-        find().is_some_and(|action| crate::radio::current(player,epoch) && unsafe { action.Invoke().is_ok() })
+            if candidates.len() == 1 { return candidates.pop(); }
+        }
+        None
     }
 
     fn mode_element(&self, mode: Mode) -> Option<IUIAutomationElement> {
@@ -189,25 +197,25 @@ impl Client {
     }
 }
 
-fn add_action(name: &str) -> bool {
-    matches!(name.trim().to_lowercase().as_str(), "add to liked songs" | "save to liked songs" |
-        "add to favorites" | "добавить в любимые треки" | "добавить в избранное" | "добавить в коллекцию")
+fn is_position(name: &str, id: &str) -> bool {
+    let text = format!("{name} {id}").to_lowercase();
+    ["seek", "position", "progress", "timeline", "перемот", "позици", "прогресс"]
+        .iter().any(|word| text.contains(word))
 }
-#[test]
-fn likes_are_add_only() {
-    assert!(add_action("Add to Liked Songs"));
-    assert!(add_action("Добавить в избранное"));
-    for label in ["Like", "Мне нравится", "Remove from Liked Songs", "Убрать из коллекции"] {
-        assert!(!add_action(label));
-    }
+
+fn excluded(text: &str) -> bool {
+    let lower = text.to_lowercase();
+    is_position(text, "") || ["system", "систем", "speed", "скорост", "balance", "баланс", "equalizer", "crossfade", "sidebar"]
+        .iter().any(|word| lower.contains(word))
+}
+
+fn inferred_volume(player: crate::player::Player, high: f64, single: bool, position: bool) -> bool {
+    player == crate::player::Player::Spotify && high == 1.0 && single && position
 }
 
 fn is_volume(name: &str, id: &str) -> bool {
-    [name, id].iter().any(|label| {
-        let lower = label.to_lowercase();
-        (lower.contains("volume") || lower.contains("громк"))
-            && !lower.contains("system") && !lower.contains("систем")
-    })
+    let text = format!("{name} {id}").to_lowercase();
+    !excluded(&text) && (text.contains("volume") || text.contains("громк"))
 }
 
 #[test]
@@ -216,6 +224,15 @@ fn distinguishes_volume_from_other_sliders() {
     assert!(is_volume("", "volume-bar"));
     assert!(!is_volume("Position", "seekbar"));
     assert!(!is_volume("System volume", ""));
+    assert!(!is_volume("Системная громкость", "volume-bar"));
+    assert!(!is_volume("Track position", "volume"));
+    assert!(!is_volume("Громкость", "seek-slider"));
+    use crate::player::Player::*;
+    assert!(inferred_volume(Spotify, 1.0, true, true));
+    assert!(!inferred_volume(Spotify, 1.0, false, true));
+    assert!(!inferred_volume(Spotify, 1.0, true, false));
+    assert!(!inferred_volume(Yandex, 1.0, true, true));
+    assert!(!inferred_volume(Spotify, 100.0, true, true));
     assert!(!is_volume("", ""));
 }
 

@@ -872,7 +872,7 @@ fn glass_themes_history_and_favorite_follow_current_player() {
         assert(shots.history:find("First",1,true) and shots.history:find("Second",1,true))
         press("BACKSPACE") press("UP") press("ENTER")
         assert(last.cmd=="favorite" and last.title=="Second" and last.service=="spotify")
-        reply({service="spotify",favoriteResult=true,ok=false})
+        reply({service="spotify",seq=last.seq,favoriteResult=true,ok=false})
         shot("unsupported")
         assert(shots.unsupported:find("Favorite unavailable",1,true))
         press("UP") press("UP") press("ENTER")
@@ -888,6 +888,84 @@ fn glass_themes_history_and_favorite_follow_current_player() {
         shot("returned")
         assert(not shots.returned:find("glass-spotify.png",1,true))
     "#);
+}
+
+#[test]
+fn favorite_button_deduplicates_and_ignores_stale_replies() {
+    run_player_test(r#"
+        press("UP") press("UP") press("RIGHT") press("ENTER")
+        assert(last.cmd=="favorite" and last.title=="Original" and last.artist=="Band")
+        local first=last.seq
+        press("ENTER")
+        assert(last.seq==first)
+        track(2500,"New")
+        reply({service="spotify",seq=first,favoriteResult=true,status="saved",ok=true})
+        shot("changed")
+        assert(shots.changed:find("heart.png",1,true) and not shots.changed:find("liked.png",1,true))
+        press("ENTER")
+        assert(last.cmd=="favorite" and last.title=="New")
+        local second=last.seq
+        reply({service="spotify",seq=first,favoriteResult=true,status="saved",ok=true})
+        shot("stale")
+        assert(not shots.stale:find("liked.png",1,true))
+        reply({service="spotify",seq=second,favoriteResult=true,status="already",ok=true})
+        shot("saved")
+        assert(shots.saved:find("liked.png",1,true))
+        press("ENTER")
+        assert(last.seq==second)
+        reply({services={"spotify","yandex"},selected="yandex"})
+        shot("other")
+        assert(not shots.other:find("liked.png",1,true))
+    "#);
+}
+
+#[test]
+fn duo_favorite_requires_confirmation_and_can_retry_after_timeout() {
+    run_player_test(r#"
+        reply({services={"spotify","yandex"},selected="yandex"})
+        reply({service="yandex",state=true,title="Лето",artist="Группа",desktop=true})
+        tick(.3)
+        press(nil,"DPAD_UP") press(nil,"DPAD_UP")
+        press(nil,"DPAD_RIGHT") press(nil,"DPAD_RIGHT") press(nil,"A")
+        assert(last.cmd=="favorite" and last.title=="Лето" and last.service=="yandex")
+        reply({service="yandex",seq=last.seq,favoriteResult=true,status="sent",ok=true})
+        shot("sent")
+        assert(shots.sent:find("Sent to player",1,true) and not shots.sent:find("liked.png",1,true))
+        press("ENTER")
+        local seq=last.seq
+        tick(5.2)
+        press("ENTER")
+        assert(last.cmd=="favorite" and last.seq>seq)
+        reply({service="yandex",seq=last.seq,favoriteResult=true,status="saved",ok=true})
+        shot("yes")
+        assert(shots.yes:find("liked.png",1,true))
+    "#);
+}
+
+#[test]
+fn alternate_themes_have_distinct_controls_and_keep_album_art() {
+    for theme in ["Classic","AMOLED"] {
+        let lua=Lua::new();
+        lua.load(include_str!("harness.luau")).exec().unwrap();
+        lua.load(format!("vise.storage.set('spotify_theme','{theme}')")).exec().unwrap();
+        lua.load(include_str!("../scripts/carbon_vi.luau")).exec().unwrap();
+        lua.load(r#"
+            tick(.1)
+            reply({services={"spotify"},selected="spotify"})
+            tick(1.6) tile.on_open() tick(.3)
+            reply({service="spotify",state=true,desktop=true,title="Test",cover="sample.jpg"})
+            shot("player")
+            assert(shots.player:find("sample.jpg",1,true))
+            assert(not shots.player:find("glass-",1,true))
+            press("RIGHT") press("ENTER")
+            assert(last.cmd=="next")
+            press("UP") press("UP") press("ENTER")
+            shot("menu")
+            assert(shots.menu:find("Appearance",1,true))
+            assert(not shots.menu:find("glass-menu",1,true))
+            unload()
+        "#).exec().unwrap();
+    }
 }
 
 #[test]
@@ -975,6 +1053,30 @@ fn syncs_only_current_services_volume_in_radio_and_direct() {
         shot("other")
         assert(shots.other:find("61%",1,true))
     "#);
+}
+
+#[test]
+fn desktop_changes_are_not_echoed_and_old_route_samples_are_ignored() {
+    run_player_test(r#"
+        local function sample(seq,level)
+            reply({service="spotify",volumeSample=true,clientVolume=level,nativeVolume=true,seq=seq})
+        end
+        sample(last.seq,32)
+        sample(last.seq+1,0)
+        assert(vise.storage.get("spotify_volume")=="32")
+        for _,cmd in ipairs(history) do assert(cmd.cmd~="volume") end
+        press("DOWN") press("ENTER")
+        assert(last.cmd=="volume" and last.value==32)
+        local before=last.seq
+        press("DOWN") press("RIGHT") press("ENTER")
+        sample(before,90)
+        shot("route")
+        assert(shots.route:find("32%",1,true))
+        sample(last.seq,58)
+        shot("new")
+        assert(shots.new:find("58%",1,true))
+        assert(vise.storage.get("spotify_volume")=="58")
+    "#)
 }
 
 #[test]

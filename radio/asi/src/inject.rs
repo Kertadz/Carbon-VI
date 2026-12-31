@@ -623,7 +623,14 @@ impl Mixer {
         if level <= 100 {
             self.request = Some((generation, Some(level)));
             self.sample = None;
-        } else if self.request.is_none() {
+        } else if level == 102 {
+            // Start a fresh read without cancelling an outstanding write.
+            if !matches!(self.request, Some((g, Some(_))) if g == generation) {
+                self.request = Some((generation, None));
+            }
+            self.sample = None;
+        } else if level == 101 && self.request.is_none() {
+            // Legacy phone plugin. New clients use 103 to poll without scheduling.
             self.request = Some((generation, None));
         }
         self.sample.filter(|(source,_)| *source == generation).map_or(101, |(_,v)| v)
@@ -647,6 +654,15 @@ fn mixer_reads_do_not_overwrite_pending_changes_or_cross_sources() {
     slot.schedule(2, 45);
     assert_eq!(slot.schedule(2, 101), 101);
     assert_eq!(slot.request, Some((2, Some(45))));
+    assert_eq!(slot.schedule(2, 102), 101);
+    assert_eq!(slot.request, Some((2, Some(45))));
+    slot.request = None;
+    slot.sample = Some((2, 45));
+    assert_eq!(slot.schedule(2, 103), 45);
+    assert!(slot.request.is_none());
+    assert_eq!(slot.schedule(2, 102), 101);
+    assert_eq!(slot.request, Some((2, None)));
+    assert_eq!(slot.schedule(2, 103), 101);
     assert_eq!(percent(0.41, false), 41);
     assert_eq!(percent(0.41, true), 0);
 }
@@ -796,7 +812,10 @@ impl SpotifyVolume {
         if generation != crate::carbon::generation() { return; }
         let value = self.session_level(change);
         if let Ok(mut mixer) = MIXER.lock() {
-            mixer.sample = value.map(|v| (generation, v));
+            // A newer command may have arrived while Windows was enumerating audio sessions.
+            if mixer.request.is_none() {
+                mixer.sample = value.map(|v| (generation, v));
+            }
         }
     }
 

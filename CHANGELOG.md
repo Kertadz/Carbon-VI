@@ -1,3 +1,9 @@
+# Carbon VI 1.4.0
+
+Full editions add a heart to the player, distinguish confirmed favorites from pending requests, refresh the AMOLED and Classic themes and reacquire desktop volume controls after a window change. Stale mixer replies are discarded. Light remains on 1.3.0.
+
+В полных версиях появилось сердечко на главном экране. Мод отличает подтверждённое добавление в избранное от отправленного запроса. Обновлены темы AMOLED и Classic. При смене окна плеера мод повторно находит ползунок громкости и пропускает устаревшие ответы микшера. Light остаётся на версии 1.3.0.
+
 # Carbon VI 1.3.0
 
 Light Duo adds automatic player selection, manual switching and keyboard controls. Light retries missed pause requests and delayed covers. All editions check for known conflicting radios and game compatibility, retry stalled capture and protect volume recovery after a crash. Check-Carbon-VI finds installations and explains the last launch. Full editions include an optional Tequila phone compatibility setting.

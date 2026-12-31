@@ -52,7 +52,7 @@ pub(crate) fn deliver(seq: u64, mut v: Value) {
 enum MediaRequest {
     Poll(Player),
     History(Player),
-    Favorite(Player, u64, String, String),
+    Favorite(Player, u64, String, String, Instant),
     Mode(Player, u64, Mode),
 }
 
@@ -102,10 +102,16 @@ fn media_reader() -> (
                     }
                     (0, data)
                 }
-                MediaRequest::Favorite(_, seq, title, artist) => {
-                    let ok = !title.is_empty() && sm.track_matches(&title, &artist)
-                        && desktop.is_some_and(|ui| ui.favorite(player, epoch));
-                    (seq, json!({"favoriteResult":true,"ok":ok}))
+                MediaRequest::Favorite(_, seq, title, artist, sent) => {
+                    use crate::favorites::Outcome;
+                    let status = desktop.map_or(Outcome::Unavailable, |ui| {
+                        crate::favorites::add(&ui.automation, player, &title, || {
+                            sm.track_matches(&title, &artist) && crate::radio::current(player, epoch)
+                                && sent.elapsed() < Duration::from_secs(4)
+                        })
+                    });
+                    (seq, json!({"favoriteResult":true,"status":status.code(),
+                        "ok":matches!(status, Outcome::Saved | Outcome::Already | Outcome::Sent)}))
                 }
                 MediaRequest::Mode(_, seq, mode) => {
                     refresh = Instant::now();
@@ -348,9 +354,9 @@ fn run(rx: Receiver<String>) {
             } else if c["cmd"] == "favorite" {
                 let seq = c["seq"].as_u64().unwrap_or_default();
                 let req = MediaRequest::Favorite(player, seq, c["title"].as_str().unwrap_or("").into(),
-                    c["artist"].as_str().unwrap_or("").into());
+                    c["artist"].as_str().unwrap_or("").into(), Instant::now());
                 if sample_media.try_send((crate::radio::epoch(),req)).is_err() {
-                    deliver(seq,json!({"favoriteResult":true,"ok":false}));
+                    deliver(seq,json!({"favoriteResult":true,"ok":false,"status":"busy"}));
                 }
             } else if c["cmd"] == "select_player" {
                 let Some(next) = c["value"].as_str().and_then(Player::parse) else {

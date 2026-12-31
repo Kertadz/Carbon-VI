@@ -2,9 +2,11 @@ param(
     [string]$Artifacts = "$PSScriptRoot/dist",
     [string]$ViseBundle,
     [switch]$Offline,
-    [switch]$LightOnly
+    [switch]$LightOnly,
+    [switch]$FullOnly
 )
 $ErrorActionPreference = 'Stop'
+if ($FullOnly -and $LightOnly) { throw 'Choose either FullOnly or LightOnly' }
 if ($ViseBundle -and !$LightOnly) { $ViseBundle = (Resolve-Path -LiteralPath $ViseBundle).Path }
 Set-Location $PSScriptRoot
 $Artifacts = [IO.Path]::GetFullPath($Artifacts, $PSScriptRoot)
@@ -22,7 +24,8 @@ cargo build --manifest-path radio/asi/Cargo.toml --locked --release --bin Check-
 if ($LASTEXITCODE) { throw 'Port checker build failed' }
 $checker = Join-Path $release 'Check-Carbon-VI.exe'
 
-$lightChecksum = foreach ($lightService in "Spotify", "Yandex", "Duo") {
+$lightServices = if (!$FullOnly) { "Spotify", "Yandex", "Duo" }
+$lightChecksum = foreach ($lightService in $lightServices) {
     $lightFeatures = switch ($lightService) {
         "Yandex" { "light,yandex-only" }
         "Duo" { "light-duo" }
@@ -103,6 +106,7 @@ $hashes = foreach ($edition in 'Spotify','Yandex','Duo') {
     Copy-Item -LiteralPath 'scripts/carbon_vi.luau' -Destination $scripts
     Copy-Item -LiteralPath 'scripts/carbon_vi/icon.png','scripts/carbon_vi/carbon-phone.ttf','scripts/carbon_vi/carbon-phone-bold.ttf' -Destination $assets
     Copy-Item -Path 'scripts/carbon_vi/lucide-*.png','scripts/carbon_vi/glass-*.png' -Destination $assets
+    Copy-Item -LiteralPath 'scripts/carbon_vi/heart.png','scripts/carbon_vi/liked.png' -Destination $assets
     if ($ViseBundle) {
         # The ASI calls the public bootstrap API. Never ship the runner's XInput proxy.
         foreach ($item in 'vise_core.dll','profiles') {
@@ -164,4 +168,4 @@ if (Test-Path -LiteralPath $sourceZip) { Remove-Item -LiteralPath $sourceZip }
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 [IO.Compression.ZipFile]::CreateFromDirectory($stageSource, $sourceZip)
 $sourceHash = (Get-FileHash -LiteralPath $sourceZip -Algorithm SHA256).Hash.ToLowerInvariant()
-(@($hashes) + $lightChecksum + "$sourceHash  $sourceName") | Set-Content -LiteralPath (Join-Path $Artifacts 'SHA256SUMS.txt') -Encoding ascii
+@($hashes; $lightChecksum; "$sourceHash  $sourceName") | Where-Object { $_ } | Set-Content -LiteralPath (Join-Path $Artifacts 'SHA256SUMS.txt') -Encoding ascii

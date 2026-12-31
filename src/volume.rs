@@ -28,10 +28,11 @@ fn app_level(range: &IUIAutomationRangeValuePattern, change: Option<u32>,player:
             }
             // Some clients acknowledge SetValue before the slider actually moves.
             let mut observed = current;
-            for delay in [0, 40, 100] {
+            for delay in [0, 35, 75, 120, 160] {
                 if delay > 0 { std::thread::sleep(Duration::from_millis(delay)); }
+                if !radio::current(player,epoch) {return None;}
                 observed = percent(range.CurrentValue().ok()?, min, max)?;
-                if observed.abs_diff(level) <= 1 { break; }
+                if observed == level || (observed != current && observed.abs_diff(level) <= 1) { break; }
             }
             return Some(observed);
         }
@@ -61,17 +62,22 @@ pub fn spawn() -> (Sender<Request>, Receiver<Sample>, JoinHandle<()>) {
                 probe = Instant::now();
                 last = Some((player,epoch));
             }
-            if slider.is_none() && (change.is_some() || Instant::now() >= probe) {
+            // The desktop apps rebuild the playback bar when their window changes.
+            // Reacquire a detached control before writing, never after an uncertain write.
+            let cached = slider.as_ref().and_then(|s| app_level(s, None,player,epoch));
+            let detached = slider.is_some() && cached.is_none();
+            if detached || (slider.is_none() && (change.is_some() || Instant::now() >= probe)) {
                 slider = client.as_ref().and_then(|ui| ui.volume_slider(player));
-                probe = Instant::now() + Duration::from_secs(3);
+                probe = Instant::now() + Duration::from_millis(1500);
             }
             if !radio::current(player, epoch) { continue; }
-            let level = slider.as_ref().and_then(|s| app_level(s, change,player,epoch));
+            let level = if change.is_none() && cached.is_some() { cached }
+                else { slider.as_ref().and_then(|s| app_level(s, change,player,epoch)) };
             if !radio::current(player,epoch) { continue; }
             let native = level.is_some();
             // A failed read-back does not mean SetValue failed. Never adjust
             // two independent gain controls for one action.
-            if slider.is_some() && change.is_some() && level.is_none() {
+            if (slider.is_some() || detached) && change.is_some() && level.is_none() {
                 slider = None;
                 probe = Instant::now();
                 let _ = out.send(Sample(player,seq,None,true,epoch));
@@ -81,11 +87,13 @@ pub fn spawn() -> (Sender<Request>, Receiver<Sample>, JoinHandle<()>) {
                 level
             } else {
                 slider = None;
-                let mut value = radio::session_volume(player, change);
-                for _ in 0..12 {
+                // 102 schedules a fresh sample, 103 checks that request without
+                // queuing another one. Neither exposes the radio attenuation level.
+                let mut value = radio::session_volume(player, change.unwrap_or(102));
+                for _ in 0..20 {
                     if value.is_some() || !radio::current(player, epoch) { break; }
                     std::thread::sleep(Duration::from_millis(32));
-                    value = radio::session_volume(player, None);
+                    value = radio::session_volume(player, 103);
                 }
                 value
             };

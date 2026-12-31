@@ -23,7 +23,6 @@ end
 local WHITE=color(255,255,255)
 local BLACK=color(0,0,0)
 local BG=color(12,15,22)
-local SURFACE=color(28,33,44)
 local GREY=color(218,229,245)
 local TRACK={1,1,1,.25}
 local GLASS={.13,.17,.28,.46}
@@ -66,6 +65,7 @@ for i=2,8 do
 end
 local output_bound=false
 local volume_seq,volume_kind,wake_until=0,nil,nil
+local next_volume=0
 local remembered={}
 local function pref(key,default)
     local value=vise.storage and vise.storage.get(key)
@@ -163,6 +163,7 @@ local function send_volume()
     save("volume",tostring(radio_volume))
     save("radioMuted",if muted then "on" else "off")
     volume_seq=send("volume",{value=if muted then 0 else radio_volume})
+    next_volume=clock+.40
     remembered[service]={level=radio_volume,muted=muted,previous=previous_volume}
 end
 local function adjust_volume(value)
@@ -197,6 +198,7 @@ local function set_direct(active)
     tune_seq,tune_pending=nil,nil
     direct_active=active
     output_seq=send("direct_output",{value=active})
+    volume_seq=output_seq
     poll=0
 end
 local function request_radio()
@@ -234,7 +236,29 @@ local function same_track(a,b)
     if a.id and a.id~="" and b.id and b.id~="" then return a.id==b.id end
     return a.title==b.title and (not a.artist or not b.artist or a.artist==b.artist)
 end
+-- Transient feedback for the displayed song only. The desktop app owns the library.
+local liking,liked,favorite_notice=nil,false,nil
+local function favorite_message(msg)
+    say(msg)
+    favorite_notice=untilTime
+end
+local function favorite()
+    if selecting or switching or not st.title or st.title=="" then
+        say(L("No track","Нет трека"))
+    elseif liked then
+        favorite_message(L("Already in favorites","Уже в избранном"))
+    elseif not liking then
+        local title,artist=st.title,st.artist or ""
+        liking={title=title,artist=artist,untilTime=clock+5,seq=send("favorite",{title=title,artist=artist})}
+        favorite_message(L("Adding…","Добавляю…"))
+    end
+end
+local function clear_favorite()
+    if favorite_notice==untilTime then untilTime=0 end
+    liking,liked,favorite_notice=nil,false,nil
+end
 local function switch(cmd)
+    clear_favorite()
     pending_seek=nil
     transport_id,transport_at=cmd,clock
     switching={seq=send(cmd),old=st,progress=st.progress or 0,untilTime=clock+3.3}
@@ -265,6 +289,7 @@ vise.events.on("carbon:reply",function(p)
         if p.selected and table.find(services,p.selected) then service=p.selected
         elseif not table.find(services,service) then service=services[1] or "" end
         if service~=old then
+            clear_favorite()
             load_preferences()
             local saved=remembered[service]
             local old_level=if old=="" then radio_volume else 100
@@ -293,6 +318,7 @@ vise.events.on("carbon:reply",function(p)
             send_bindings()
             if not output_bound or service~=old then
                 volume_seq=send("volume_read")
+                next_volume=clock+.5
                 output_bound=true
             end
         end
@@ -307,7 +333,15 @@ vise.events.on("carbon:reply",function(p)
         return
     end
     if p.favoriteResult then
-        say(if p.ok then L("Sent to favorites","Запрос отправлен") else L("Favorite unavailable","Избранное недоступно"))
+        if not liking or p.seq~=liking.seq or not same_track(liking,st) then return end
+        liking=nil
+        liked=p.status=="saved" or p.status=="already"
+        favorite_message(if p.status=="already" then L("Already in favorites","Уже в избранном")
+            elseif liked then L("Added to favorites","В избранном")
+            elseif p.status=="changed" then L("Track changed","Трек сменился")
+            elseif p.status=="busy" then L("Try again","Попробуй ещё раз")
+            elseif p.ok then L("Sent to player","Запрос отправлен")
+            else L("Favorite unavailable","Лайк недоступен"))
         return
     end
     if p.volumeSample then
@@ -324,6 +358,12 @@ vise.events.on("carbon:reply",function(p)
         else
             muted=true
         end
+        -- Keep the last audible level for unmute across restarts without
+        -- sending desktop volume changes back to the player.
+        local audible=tostring(if radio_volume>0 then radio_volume else previous_volume)
+        if setting("volume","")~=audible then save("volume",audible) end
+        local silent=if muted then "on" else "off"
+        if setting("radioMuted","")~=silent then save("radioMuted",silent) end
         remembered[service]={level=radio_volume,muted=muted,previous=previous_volume}
         return
     end
@@ -400,6 +440,7 @@ vise.events.on("carbon:reply",function(p)
             or math.abs((p.progress or 0)-pending_seek.value)<1500) then
             pending_seek=nil
         end
+        if not same_track(st,p) then clear_favorite() end
         st,at=p,clock
         return
     end
@@ -570,9 +611,7 @@ local function select_row(item)
         return
     elseif item.op=="favorite" then
         reset()
-        if st.title and #st.title>0 and not switching then
-            send("favorite",{title=st.title,artist=st.artist or ""})
-        else say(L("No track","Нет трека")) end
+        favorite()
         return
     elseif item.op=="history" then
         local rows=table.clone(recent)
@@ -613,8 +652,11 @@ local function select_row(item)
         return
     elseif item.op=="appearance" then
         local rows={}
+        local descriptions={Glass=L("Translucent glass","Прозрачное стекло"),
+            AMOLED=L("Black with neon accents","Чёрный с неоновыми акцентами"),
+            Classic=L("Vintage stereo","Винтажная стереосистема")}
         for _,name in ipairs({"Glass","AMOLED","Classic"}) do
-            table.insert(rows,{title=name,op="theme",value=name})
+            table.insert(rows,{title=name,artist=descriptions[name],op="theme",value=name})
         end
         list(L("Appearance","Оформление"),rows)
         view.hint=provider()
@@ -890,9 +932,21 @@ local function smooth(t)
 end
 
 local title_cache={}
+local neon={panel=color(17,19,24),line=color(46,50,59),muted=color(169,177,190),
+    spotify=color(90,255,177),yandex=color(255,215,72)}
+local stereo={base=color(32,30,29),panel=color(52,49,46),edge=color(96,88,78),
+    key=color(71,67,62),screen=color(18,19,18),paper=color(255,241,213),muted=color(208,194,172),
+    amber=color(255,185,91),dark=color(83,51,21),red=color(255,101,64)}
 local function display(X,Y,W,H)
     local f=fonts_for(H)
     local selected=focus_id()
+    local amoled=appearance=="AMOLED"
+    local classic=appearance=="Classic"
+    local ACC=if classic then stereo.amber elseif amoled then neon[service] or neon.spotify else ACC
+    local WHITE=if classic then stereo.paper else WHITE
+    local GREY=if classic then stereo.muted elseif amoled then neon.muted else GREY
+    local INK=if classic then stereo.screen elseif amoled then BLACK else INK
+    local TRACK=if classic then stereo.edge elseif amoled then neon.line else TRACK
     if transition_view~=view then
         transition_direction=if #stack<transition_depth then -1 else 1
         transition_view,transition_at,transition_depth=view,clock,#stack
@@ -939,9 +993,26 @@ local function display(X,Y,W,H)
     end
     local function draw_art()
         local y,size=104/1024,416/512
+        if amoled then y,size=.112,.748 elseif classic then y,size=.132,.668 end
         local edge=math.min(W,H/2)*size
         local x=.5-edge/(2*W)
         y+=(H*size/2-edge)/(2*H)
+        if classic then
+            box(left,.103,content,.391,stereo.edge,.025*W)
+            box(left+.004,.105,content-.008,.387,stereo.screen,.021*W)
+            -- Twin level strips are decorative and stop moving on pause.
+            for side=0,1 do
+                local x=if side==0 then .104 else .858
+                local peak=if not st.playing then 0 elseif animations then
+                    11+math.floor(3*math.sin(5*clock+side)+2*math.cos(13*clock+side)) else 11
+                for i=1,16 do
+                    box(x,.465-i*.0199,.038,.013,if i>peak then stereo.panel
+                        elseif i>13 then stereo.red else ACC,.003*W)
+                end
+            end
+        elseif amoled then
+            box(x-.006,y-.003,edge/W+.012,edge/H+.006,neon.panel,.075*W)
+        end
         local image=if switching or selecting then nil else st.cover
         local reveal=if animations then smooth((clock-cover_at)/.24) else 1
         if not image or image=="" or not vise.ui.draw_image(image,X+x*W,Y+y*H,edge,edge,1,1,1,.32+.68*reveal) then
@@ -950,6 +1021,14 @@ local function display(X,Y,W,H)
     end
     local function slider(x,y,w,value,active,fill)
         local v=math.clamp(value,0,1)
+        if classic then
+            box(x,y,w,.008,stereo.screen,1)
+            if v>0 then box(x,y,w*v,.008,ACC,1) end
+            box(x+w*v-.012,y-.006,.024,.020,if active then ACC else WHITE,2)
+            if active then box(x+w*v-.003,y-.004,.006,.016,INK,0) end
+            return
+        end
+        if amoled and not active then fill=ACC end
         local height=if active then .010 else .006
         box(x,y,w,height,TRACK,4)
         if v>0 then box(x,y,w*v,height,fill,4) end
@@ -971,17 +1050,25 @@ local function display(X,Y,W,H)
             text(px-math.min(overflow,(age-.9)*W*.17),py,t,WHITE,f.title)
             vise.ui.pop_clip_rect()
         else
-            label(x,y,song,WHITE,f.title,content)
+            if amoled and overflow<=0 then label(.5,y,song,WHITE,f.title,content,1)
+            else label(x,y,song,WHITE,f.title,content) end
         end
     end
 
-    if appearance=="AMOLED" then
+    if amoled then
         box(0,0,1,1,BLACK,0)
-    elseif appearance=="Classic" then
-        box(0,0,1,1,BG,0)
-        box(0,0,1,.093,theme.tint,0)
-        box(.05,.68,.90,.122,SURFACE,20)
-        box(left,.901,content,.070,SURFACE,16)
+        if view.kind=="player" then
+            box(left,.902,content,.068,neon.panel,.034*H)
+        end
+    elseif classic then
+        box(0,0,1,1,stereo.base,0)
+        box(0,0,1,.094,stereo.panel,0)
+        box(0,.093,1,.002,stereo.edge,0)
+        if view.kind=="player" then
+            box(.051,.505,.898,.171,stereo.screen,.020*W)
+            box(left,.901,content,.070,stereo.screen,.012*W)
+            box(left,.814,content,.002,stereo.edge,0)
+        end
     else
         texture(if view.kind=="player" then style else "menu-"..style,0,0,1,1)
         if palette then box(0,0,1,1,palette,0) end
@@ -993,8 +1080,8 @@ local function display(X,Y,W,H)
         if selected=="source" then
             label(.126,.039,if service=="spotify" then L("To Yandex Music","Яндекс Музыка") else L("To Spotify","На Spotify"),head,f.smallb,.46)
         else
-            waveform(.113,.056)
-            label(.214,.039,provider(),head,f.smallb,.386)
+            waveform(.104,.056)
+            label(.195,.039,provider(),head,f.smallb,.414)
         end
         if duo then
             chevron(.638,.056,true,head)
@@ -1002,9 +1089,16 @@ local function display(X,Y,W,H)
                 select_row({op="chooseService",value=if service=="spotify" then "yandex" else "spotify"})
             end,"source")
         end
-        if selected=="settings" then dot(.859,.056,.125*W,ACC) end
-        icon("settings",.859,.056,.068,if selected=="settings" then INK else WHITE)
-        hotspot(.795,.024,.128,.063,open_settings,"settings")
+        if selected=="settings" then dot(.739,.056,.103*W,ACC) end
+        icon("settings",.739,.056,.066,if selected=="settings" then INK else WHITE)
+        hotspot(.686,.024,.109,.063,open_settings,"settings")
+        local focused=selected=="favorite"
+        if focused then dot(.859,.056,.118*W,ACC) end
+        local heart=if focused then INK elseif liked then ACC elseif liking then GREY else WHITE
+        local d=(if liking and animations then .060+.007*math.sin(clock*10) else .066)*W
+        vise.ui.draw_image(DIR..(if liked then "liked.png" else "heart.png"),
+            X+.859*W-d/2,Y+.056*H-d/2,d,d,heart[1],heart[2],heart[3],1)
+        hotspot(.795,.024,.128,.063,favorite,"favorite")
         draw_art()
 
         local title=if selecting then L("Switching player…","Смена плеера…")
@@ -1017,7 +1111,7 @@ local function display(X,Y,W,H)
             elseif not switching and st.artist and #st.artist>0 then st.artist else provider()
         local intro=if animations then (1-smooth((clock-title_at)/.25))*.007 else 0
         track_title(left,.516+intro,title)
-        label(left,.565+intro,artist,GREY,f.body,content)
+        label(if amoled then .5 else left,.565+intro,artist,GREY,f.body,content,if amoled then 1 else 0)
 
         local pos=position()
         local has_timing=not selecting and not switching and (st.duration or 0)>0
@@ -1036,6 +1130,10 @@ local function display(X,Y,W,H)
             elseif st.tuned then L("Connecting…","Подключение…")
             elseif st.ready==false then L("Starting…","Запуск…")
             else L("Select radio","Выбери радио")
+        if selected=="favorite" then
+            status=if liking then L("Adding…","Добавляю…") elseif liked then L("Saved","В избранном")
+                else L("Like track","В избранное")
+        end
         label(.5,.639,status,ACC,f.small,.465,1)
         else
             label(.5,.639,notice,ACC,f.small,content,1)
@@ -1053,13 +1151,25 @@ local function display(X,Y,W,H)
             local y=758/1024
             local active=selected==id
             local pulse=if animations and transport_id==id then 1-smooth((clock-transport_at)/.22) else 0
-            if id=="play" then
+            if classic then
+                local on=(id=="shuffle" and st.shuffle==true) or (id=="repeat" and (st.repeatMode or 0)>0)
+                local name=if id=="play" then (if st.playing then "pause" else "play")
+                    elseif id=="prev" then "skip-back" elseif id=="next" then "skip-forward"
+                    elseif id=="repeat" and st.repeatMode==2 then "repeat-1" else id
+                local top=.692+pulse*.004
+                box(x-.079,.691,.158,.099,stereo.screen,W*.015)
+                box(x-.078,top,.156,.090,if active then ACC else stereo.edge,W*.014)
+                box(x-.076,top+.003,.152,.087,if active then ACC else stereo.key,W*.012)
+                icon(name,x,y+pulse*.004,.076,if active then INK elseif on then ACC else WHITE)
+                if on then box(x-.026,.770,.052,.004,if active then INK else ACC,1) end
+            elseif id=="play" then
                 local d=.176-pulse*.018
                 if active then
                     dot(x,y,.205*W,ACC)
                     dot(x,y,.195*W,INK)
                 end
-                texture("lens",x-d/2,y-d/4,d,d/2)
+                if amoled then dot(x,y,d*W,if active then ACC else WHITE)
+                else texture("lens",x-d/2,y-d/4,d,d/2) end
                 icon(if st.playing then "pause" else "play",x,y,.084-pulse*.010,INK)
             else
                 local mode_on=(id=="shuffle" and st.shuffle==true) or (id=="repeat" and (st.repeatMode or 0)>0)
@@ -1098,8 +1208,9 @@ local function display(X,Y,W,H)
             local active=direct_active==is_direct
             local focused=selected==id
             local disabled=is_direct and not direct_allowed
-            if focused then box(x+.004,.905,half-.008,.061,WHITE,.031*H) end
-            if active or focused then box(x+.010,.909,half-.020,.053,if active then (if focused then theme.tint else ACC) else INK,.027*H) end
+            if focused then box(x+.004,.905,half-.008,.061,WHITE,if classic then 4 else .031*H) end
+            local shade=if classic then stereo.dark elseif amoled then neon.panel else theme.tint
+            if active or focused then box(x+.010,.909,half-.020,.053,if active then (if focused then shade else ACC) else INK,if classic then 3 else .027*H) end
             local tint=if disabled then GREY elseif active and not focused then INK else WHITE
             label(x+half/2,.919,title,tint,f.smallb,half-.035,1)
             hotspot(x,.901,half,.070,function()
@@ -1135,14 +1246,26 @@ local function display(X,Y,W,H)
                 local item=v.rows[i]
                 local y=.212+(i-start)*.101
                 local focused=selected=="list"..i
-                local description=if item.op=="services" then provider() else item.artist or ""
+                local description=if item.op=="services" then provider() elseif item.op=="favorite" then st.title or "" else item.artist or ""
                 local marker=if item.op=="animations" or item.op=="directAllowed" or item.op=="follow" or item.op=="autoplay" then "toggle"
                     elseif item.op=="theme" then "theme"
                     elseif item.op=="chooseService" then "service"
                     elseif item.op=="auto" or item.op=="ru" or item.op=="en" then "language" else nil
                 local chosen=(marker=="theme" and appearance==item.value) or (marker=="language" and item.op==language_mode) or (marker=="service" and item.value==service)
-                box(left,y,content,.091,if focused then ACC else SHINE,W*.047)
-                box(left+.004,y+.002,content-.008,.087,if focused then theme.tint else GLASS,W*.045)
+                if classic then
+                    box(left,y,content,.091,if focused then ACC else stereo.edge,W*.010)
+                    box(left+.004,y+.002,content-.008,.087,if focused then stereo.dark else stereo.panel,W*.008)
+                elseif amoled then
+                    if focused then
+                        box(left,y,content,.091,neon.panel,W*.025)
+                        box(left,y+.018,.007,.055,ACC,W*.004)
+                    else
+                        box(.12,y+.094,.77,.001,neon.line,0)
+                    end
+                else
+                    box(left,y,content,.091,if focused then ACC else SHINE,W*.047)
+                    box(left+.004,y+.002,content-.008,.087,if focused then theme.tint else GLASS,W*.045)
+                end
                 local tx=.120
                 if marker=="service" then
                     dot(.156,y+.045,W*.045,themes[item.value].accent)
@@ -1279,7 +1402,10 @@ local function openApp(source, is_native_page)
     target_view=view
     vise.log("Carbon VI: player opened via "..source)
     reset()
-    if clock-last_track_at>3 then st={} end
+    if clock-last_track_at>3 then
+        st={}
+        clear_favorite()
+    end
     suppress=clock+.2
     send("hello")
     poll=0
@@ -1386,6 +1512,10 @@ local function register_phone(g)
 end
 vise.on_tick(function(dt)
     clock+=dt
+    if liking and clock>=liking.untilTime then
+        liking=nil
+        favorite_message(L("Check the player","Проверь плеер"))
+    end
     if sleep_at and clock>=sleep_at and not selecting then
         sleep_at=nil
         send("pause")
@@ -1493,6 +1623,17 @@ vise.on_tick(function(dt)
     end
     claim(visible and was_open and not native_page)
     home_inputs(not (visible and was_open and not native_page))
+    -- Sample the native slider between metadata polls, including while paused.
+    -- With the phone closed only a configured mute binding needs fresh readings.
+    if service~="" and not selecting and clock>=next_volume then
+        if visible and not view.capture and volume_kind=="app" and poll>dt then
+            send("volume_read")
+            next_volume=clock+.30
+        elseif not visible and bindings[7]~=0 then
+            send("volume_read")
+            next_volume=clock+2
+        end
+    end
     if visible then
         if clock>suppress then input() end
     end
@@ -1503,6 +1644,7 @@ vise.on_tick(function(dt)
         poll-=dt
         if poll<=0 and not view.capture and not selecting then
             if service=="" then send("hello") else send("state") end
+            next_volume=clock+.30
             poll=if switching or wake_until then .22 elseif view.kind~="player" then 1.8 elseif st.desktop==false then 1.5 elseif st.playing==false and st.cover and st.cover~="" then .90 else .55
         end
     end
