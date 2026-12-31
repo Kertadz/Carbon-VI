@@ -16,19 +16,16 @@ Carbon VI brings Spotify and Yandex Music desktop controls to the in-game phone 
 
 ## Screenshots
 
-![Spotify, Yandex Music and the Duo service selector](docs/media/phone-preview.png)
-
-The preview uses sample tracks without cover art. The in-game screenshots below show the previous interface.
-
-<p><a href="docs/media/carbon-vi-player.jpg"><img src="docs/media/carbon-vi-player.jpg" width="100%" alt="Carbon VI player with album art and playback controls on the in-game phone"></a></p>
+<p><a href="docs/media/carbon-vi-spotify.png"><img src="docs/media/carbon-vi-spotify.png" width="100%" alt="Spotify playing on the in-game phone with cover art, volume and Radio mode selected"></a></p>
 
 <table>
   <tr>
-    <td align="center" width="50%"><a href="docs/media/carbon-vi-settings.jpg"><img src="docs/media/carbon-vi-settings.jpg" width="100%" alt="Language and animation settings"></a><br><sub>Settings</sub></td>
-    <td align="center" width="50%"><a href="docs/media/carbon-vi-shortcuts.jpg"><img src="docs/media/carbon-vi-shortcuts.jpg" width="100%" alt="Assignable keyboard shortcuts"></a><br><sub>Keyboard shortcuts</sub></td>
+    <td align="center" width="50%"><a href="docs/media/carbon-vi-radio.png"><img src="docs/media/carbon-vi-radio.png" width="100%" alt="Carbon VI selected in the vehicle radio menu with the current cover, title and artist"></a><br><sub>Vehicle radio</sub></td>
+    <td align="center" width="50%"><a href="docs/media/carbon-vi-yandex.png"><img src="docs/media/carbon-vi-yandex.png" width="100%" alt="Yandex Music waiting for the desktop player to start"></a><br><sub>Yandex Music · Waiting for the desktop app</sub></td>
   </tr>
   <tr>
-    <td align="center" colspan="2"><a href="docs/media/carbon-vi-phone.jpg"><img src="docs/media/carbon-vi-phone.jpg" width="50%" alt="Carbon VI icon selected on the phone home screen"></a><br><sub>Carbon VI on the phone home screen</sub></td>
+    <td align="center" width="50%"><a href="docs/media/carbon-vi-phone.png"><img src="docs/media/carbon-vi-phone.png" width="100%" alt="Carbon VI icon selected on the phone home screen"></a><br><sub>Phone home screen</sub></td>
+    <td align="center" width="50%"><a href="docs/media/carbon-vi-settings.png"><img src="docs/media/carbon-vi-settings.png" width="100%" alt="Carbon VI settings for the music source, playback, Glass theme and shortcuts"></a><br><sub>Settings</sub></td>
   </tr>
 </table>
 

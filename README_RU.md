@@ -16,19 +16,16 @@ Carbon VI добавляет управление Spotify и Яндекс Муз
 
 ## Скриншоты
 
-![Превью плееров Spotify и Яндекс Музыки и выбора сервиса в Duo](docs/media/phone-preview.png)
-
-На превью показаны тестовые треки без обложек. Игровые скриншоты ниже показывают предыдущую версию интерфейса.
-
-<p><a href="docs/media/carbon-vi-player.jpg"><img src="docs/media/carbon-vi-player.jpg" width="100%" alt="Плеер Carbon VI с обложкой и управлением воспроизведением в игровом телефоне"></a></p>
+<p><a href="docs/media/carbon-vi-spotify.png"><img src="docs/media/carbon-vi-spotify.png" width="100%" alt="Воспроизведение Spotify на игровом телефоне с обложкой и регулировкой громкости в режиме «Радио»"></a></p>
 
 <table>
   <tr>
-    <td align="center" width="50%"><a href="docs/media/carbon-vi-settings.jpg"><img src="docs/media/carbon-vi-settings.jpg" width="100%" alt="Настройки языка и анимаций"></a><br><sub>Настройки</sub></td>
-    <td align="center" width="50%"><a href="docs/media/carbon-vi-shortcuts.jpg"><img src="docs/media/carbon-vi-shortcuts.jpg" width="100%" alt="Назначаемые горячие клавиши"></a><br><sub>Горячие клавиши</sub></td>
+    <td align="center" width="50%"><a href="docs/media/carbon-vi-radio.png"><img src="docs/media/carbon-vi-radio.png" width="100%" alt="Станция Carbon VI в меню авторадио с обложкой, названием трека и исполнителем"></a><br><sub>Радио в машине</sub></td>
+    <td align="center" width="50%"><a href="docs/media/carbon-vi-yandex.png"><img src="docs/media/carbon-vi-yandex.png" width="100%" alt="Яндекс Музыка ожидает запуска приложения на ПК"></a><br><sub>Яндекс Музыка · Ожидание плеера</sub></td>
   </tr>
   <tr>
-    <td align="center" colspan="2"><a href="docs/media/carbon-vi-phone.jpg"><img src="docs/media/carbon-vi-phone.jpg" width="50%" alt="Иконка Carbon VI выбрана на главном экране телефона"></a><br><sub>Carbon VI на главном экране телефона</sub></td>
+    <td align="center" width="50%"><a href="docs/media/carbon-vi-phone.png"><img src="docs/media/carbon-vi-phone.png" width="100%" alt="Значок Carbon VI на главном экране игрового телефона"></a><br><sub>Главный экран телефона</sub></td>
+    <td align="center" width="50%"><a href="docs/media/carbon-vi-settings.png"><img src="docs/media/carbon-vi-settings.png" width="100%" alt="Настройки Carbon VI с выбором источника музыки, воспроизведения, темы Glass и горячих клавиш"></a><br><sub>Настройки</sub></td>
   </tr>
 </table>
 
