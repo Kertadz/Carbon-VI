@@ -19,7 +19,16 @@ The target is Windows 11 x64 with VODKA 0.9.0 and GTA VI Xbox build 1.0.2.1. Oth
 
 Close the game. Back up `mods/CarbonVI/CarbonVI.toml` and `mods/CarbonVI/VISE/scripts/.data/` before replacing the package. Older releases used `mods/CarbonVI.toml`. Transfer those preferences manually if needed. Old launcher files are left untouched. If another VISE is already loaded, the portable phone skips startup. Disable the older loader only if no other mod needs it. To remove a clean portable installation, close the game and remove just the two entries from step 2.
 
-### Suspect and other ASI hosts
+### Suspect Classic
+
+1. Select Classic in Suspect and open its Mods folder. Exit the game and launcher, including the tray icon. Back up your Carbon VI settings. When switching bundles, move the previous CarbonVI folder out of the active mods directory first.
+2. Extract **one Portable** ZIP here. Keep `CarbonVI.asi` and the `CarbonVI` folder together. Disable Light, duplicate radio mods and other VISE installs. Portable uses Phone Glass. The VISE 1.2.1 edition may draw a panel beside the phone.
+3. Try the normal shortcut first. If the icon is missing, run `mods/CarbonVI/Check-Suspect-VISE.cmd` and check the log timestamp. For **[LOCK]**, exit the game and launcher, then run `mods/CarbonVI/Start-Suspect-VISE.cmd`. If your launcher is off the desktop, drag `Suspect-Launcher.exe` onto that script.
+4. Open Carbon VI from the phone icon. **[READY]** means registered, **[GLASS]** confirms a frame on the phone texture, and **[PANEL]** means screen overlay. To test audio, select Carbon VI in the radio wheel.
+
+The launcher passes `--set SUSPECT_TTAS_SPINFIX=0` for one run. This disables several CPU optimizations and may lower FPS. Use the normal shortcut to restore defaults. Classic 3.2.1 accepted the flag in the launch plan. In-game verification used [PR #110](https://github.com/DKSus17/Suspect/pull/110) with Duo Portable. That patch preserves two optimizations and works without the script. Native is untested.
+
+### Other ASI hosts
 
 [Suspect's Mods guide](https://github.com/DKSus17/Suspect/blob/main/docs/INSTALLATION.md#mods) describes the shared directory for Classic and Native. Use the actual Mods folder in the selected data directory, normally `%LOCALAPPDATA%\Suspect\mods`. Extract one Portable ZIP there. Enable only the top-level CarbonVI.asi. A second VISE, an older radio or another Carbon VI edition can conflict. Keep version directories free of duplicates.
 
@@ -34,8 +43,6 @@ After entering the game, check the latest session in `mods/CarbonVI/VISE/vise.lo
 ### Official VISE 1.2.1 packages
 
 The ZIP marked VISE-1.2.1 uses the official calibrated phone rectangle instead of the custom 3D Phone Glass extension. If the launcher cannot display the icon, press F8 to open the player and F8 to close it. Keep the included vise-menu.asi enabled for external HUD rendering with frame generation. Keep one VISE runtime active.
-
-**Suspect Classic 3.1.0 and VISE 1.2.1.** If the latest Suspect log reports `SUSPECT_TTAS_SPINFIX active` and VISE reports `signature mismatch phone.lock`, close the game and launcher completely. With Classic selected and `Suspect-Launcher.exe` on your desktop, try `mods/CarbonVI/Start-Suspect-VISE.cmd`. It requests `SUSPECT_TTAS_SPINFIX=0` for that launcher session only. The launcher may override it. This can affect CPU performance. Once the game loads, run `Check-Suspect-VISE.cmd` and check the log timestamp. READY means the phone app was registered. Use the usual shortcut to go back to normal after quitting both processes.
 
 ### Settings in 1.4.0
 
@@ -77,7 +84,16 @@ Report issues to [Kertadz on Telegram](https://t.me/kertadz) or through [GitHub 
 
 Carbon VI хранит настройки, журналы, данные восстановления громкости и кэш телефона в `mods/CarbonVI/`. Мод не устанавливает прокси XInput и не копирует файлы в корень VODKA. У Windows, лаунчера и настольных плееров остаются собственные файлы.
 
-### Suspect и другие порты
+### Suspect Classic
+
+1. Выберите Classic в Suspect и откройте папку модов. Закройте игру и лаунчер, включая значок в трее. Сохраните настройки Carbon VI. При смене комплекта сначала перенесите старую папку CarbonVI за пределы активной папки модов.
+2. Распакуйте сюда **один архив Portable**. Файл `CarbonVI.asi` и папка `CarbonVI` должны лежать рядом. Отключите Light, дублирующие радиомоды и другие копии VISE. В Portable используется Phone Glass. Вариант VISE 1.2.1 может показать панель сбоку от телефона.
+3. Сначала запустите игру обычным ярлыком. Если иконки нет, откройте `mods/CarbonVI/Check-Suspect-VISE.cmd` и проверьте время журнала. При **[LOCK]** закройте игру и лаунчер, затем запустите `mods/CarbonVI/Start-Suspect-VISE.cmd`. Если лаунчер лежит не на рабочем столе, перетащите на этот файл `Suspect-Launcher.exe`.
+4. Откройте плеер с иконки в телефоне. **[READY]** означает регистрацию, **[GLASS]** подтверждает вывод кадра на текстуру телефона, **[PANEL]** означает отдельную панель. Для проверки звука выберите Carbon VI в меню радио.
+
+Параметр лаунчера `--set SUSPECT_TTAS_SPINFIX=0` отключает несколько оптимизаций на один запуск и может снизить FPS. Чтобы вернуться к обычному режиму, используйте штатный ярлык. На Classic 3.2.1 проверили передачу параметра в плане запуска. В игре проверили Duo Portable со сборкой из [PR #110](https://github.com/DKSus17/Suspect/pull/110). Этот патч сохраняет две оптимизации и работает без скрипта. Вариант Native не проверяли.
+
+### Другие порты
 
 В [документации Suspect](https://github.com/DKSus17/Suspect/blob/main/docs/INSTALLATION.md#mods) указана общая папка для Classic и Native. Распакуйте одну сборку Portable в mods выбранного каталога данных, обычно `%LOCALAPPDATA%\Suspect\mods`. Включите только верхний CarbonVI.asi. Проверьте, нет ли второго VISE, старого Spotify Radio или копии мода внутри папок отдельных версий.
 
@@ -92,8 +108,6 @@ Carbon VI хранит настройки, журналы, данные восс
 ### Комплекты с официальной VISE 1.2.1
 
 В сборках с пометкой VISE-1.2.1 плеер рисуется в области экрана телефона, которую задаёт VISE. Эта область может не совпадать с наклоном 3D-модели. Если иконка недоступна, F8 открывает и закрывает отдельную панель плеера. При генерации кадров для показа плеера нужен вложенный компонент vise-menu.asi. Одновременно должен работать один экземпляр VISE.
-
-**Suspect Classic 3.1.0 и VISE 1.2.1.** Если в свежем логе Suspect есть `SUSPECT_TTAS_SPINFIX active`, а в VISE есть `signature mismatch phone.lock`, полностью закрой игру и лаунчер. Выбери Classic заранее. Если `Suspect-Launcher.exe` лежит на рабочем столе, попробуй `mods/CarbonVI/Start-Suspect-VISE.cmd`. Этот способ передаёт `SUSPECT_TTAS_SPINFIX=0` только на время запуска лаунчера. Лаунчер может проигнорировать параметр. Отключение оптимизации может повлиять на производительность процессора. После загрузки игры открой `Check-Suspect-VISE.cmd` и проверь время лога. READY означает, что приложение зарегистрировано. Для возврата к обычному режиму закрой игру и лаунчер, затем используй привычный ярлык.
 
 ### Настройки в 1.4.0
 

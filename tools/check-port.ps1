@@ -60,8 +60,13 @@ function Get-CarbonReport([string]$Mods) {
     if ($full -and (Test-Path -LiteralPath "$data/VISE/vise.log" -PathType Leaf)) {
         foreach ($line in Get-Content -LiteralPath "$data/VISE/vise.log" -Tail 400 -Encoding UTF8) {
             if ($line -match 'bootstrap started') { $phone = '' }
+            if ($line -match 'signature mismatch phone\.lock') { $phone = '[LOCK] В Suspect Classic закройте игру и лаунчер и запустите Start-Suspect-VISE.cmd.' }
+            if ($phone.StartsWith('[LOCK]')) { continue }
             if ($line -match 'phone=unavailable|phone app registration failed') { $phone = 'Телефон недоступен. Проверьте совместимость VISE и отключите второй экземпляр VISE.' }
             if ($line -match 'Carbon VI: phone app registered') { $phone = 'Приложение зарегистрировано' }
+            if ($line -match 'Carbon VI: frame drawn to the phone texture') { $phone = '[GLASS] Плеер отрисован на текстуре телефона.' }
+            if ($line -match 'Carbon VI: frame drawn via VISE screen_rect') { $phone = '[PANEL] Для 3D-телефона выберите Portable с Phone Glass.' }
+            if ($line -match 'Carbon VI: (phone texture was not available|drawing player failed)') { $phone = '[DRAW] Не удалось вывести плеер на телефон.' }
         }
     }
     [pscustomobject]@{

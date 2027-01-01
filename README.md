@@ -36,7 +36,13 @@ Carbon VI brings Spotify and Yandex Music desktop controls to the in-game phone 
 - Both outputs sync with the accessible player volume slider and fall back to the Windows per-app mixer.
 - Navigate with your keyboard, Xbox controller, or DualSense. The interface supports English and Russian.
 
-## New in 1.4.0
+## Suspect Classic · 1.4.1
+
+Choose **Portable** for Phone Glass. If the icon is missing, open `mods/CarbonVI/Check-Suspect-VISE.cmd`. For **[LOCK]**, close the game and launcher and use `Start-Suspect-VISE.cmd` in the same folder. [Setup and test results](docs/INSTALL.md#suspect-classic)
+
+[![Carbon VI Duo on the phone in Suspect Classic with PR 110](docs/media/suspect-classic-phone.png)](docs/media/suspect-classic-phone.png)
+
+## Player controls
 
 Use the **heart** beside Settings to add the current track to Spotify or Yandex Music. A filled heart means the app confirmed the like. **Settings → Appearance** offers Glass, AMOLED and Classic. Radio and Direct now reconnect to the desktop volume slider after a window change.
 

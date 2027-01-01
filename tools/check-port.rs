@@ -15,12 +15,15 @@ macro_rules! report_line {
 const PORTS: &[(&str,&str)] = &[
     ("vodka-continued.exe","VODKA Continued"), ("vodka.exe","VODKA"),
     ("tequila.exe","Tequila"), ("native/tequila.exe","Tequila Native"),
-    ("suspect.exe","Suspect"), ("larp.exe","LARP"),
+    ("suspect.exe","Suspect"), ("suspect-classic.exe","Suspect Classic"),
+    ("suspect-native.exe","Suspect Native"), ("larp.exe","LARP"),
 ];
 
 fn port(root: &Path) -> Option<&'static str> {
     PORTS.iter().find(|(file,_)|root.join(file).is_file()).map(|(_,name)|*name)
-        .or_else(|| root.ends_with("Suspect").then_some("Suspect"))
+        .or_else(|| (root.ends_with("Suspect") ||
+            (root.join("launcher/config.json").is_file() && root.join("versions").is_dir()))
+            .then_some("Suspect"))
 }
 
 fn discover(roots: &[PathBuf], known: Vec<PathBuf>) -> Vec<PathBuf> {
@@ -71,6 +74,34 @@ fn problems(mods: &Path) -> Vec<String> {
     issues
 }
 
+fn phone_status(log: &str) -> &'static str {
+    if log.trim().is_empty() {
+        return "[MISSING] Нет данных VISE. Запустите игру и откройте телефон.";
+    }
+    let session = log.rsplit("bootstrap started").next().unwrap_or_default();
+    if session.contains("signature mismatch phone.lock") {
+        return "[LOCK] Конфликт phone.lock. В Suspect Classic закройте игру и лаунчер, затем запустите Start-Suspect-VISE.cmd.";
+    }
+    for line in session.lines().rev() {
+        if line.contains("Carbon VI: frame drawn to the phone texture") {
+            return "[GLASS] Плеер отрисован на текстуре телефона.";
+        }
+        if line.contains("Carbon VI: frame drawn via VISE screen_rect") {
+            return "[PANEL] Плеер в области экрана VISE. Для 3D-телефона выберите Portable с Phone Glass.";
+        }
+        if line.contains("Carbon VI: phone texture was not available") || line.contains("Carbon VI: drawing player failed") {
+            return "[DRAW] Не удалось вывести плеер на телефон. Проверьте комплект VISE.";
+        }
+        if line.contains("Carbon VI: phone app registered") {
+            return "[READY] Приложение зарегистрировано. Откройте его с иконки телефона.";
+        }
+        if line.contains("phone=unavailable") || line.contains("phone app registration failed") {
+            return "[UNAVAILABLE] Телефон недоступен. Проверьте порт и второй экземпляр VISE.";
+        }
+    }
+    "[PENDING] В конце журнала нет подтверждения запуска приложения."
+}
+
 fn report(mods: &Path) {
     let name = port(mods.parent().unwrap_or(mods)).unwrap_or("Другой порт");
     report_line!("\n{name}   {}", mods.display());
@@ -88,16 +119,18 @@ fn report(mods: &Path) {
     for event in events.iter().rev() {report_line!("  {event}");}
     if full {
         let vise = tail(&mods.join("CarbonVI/VISE/vise.log"));
-        for line in vise.lines().rev().take_while(|s| !s.contains("bootstrap started")) {
-            if line.contains("Carbon VI: phone app registered") {report_line!("  Приложение зарегистрировано в телефоне.");break;}
-            if line.contains("phone=unavailable") || line.contains("phone app registration failed") {
-                report_line!("  ! Телефон недоступен. Проверьте порт и второй экземпляр VISE.");break;
-            }
-        }
+        report_line!("  {}", phone_status(&vise));
     }
 }
 
 fn main() {
+    if env::args_os().nth(1).is_some_and(|arg| arg == "--phone") {
+        let log = env::current_exe().ok().and_then(|exe| {
+            exe.parent().map(|dir| tail(&dir.join("VISE/vise.log")))
+        }).unwrap_or_default();
+        report_line!("{}", phone_status(&log));
+        return;
+    }
     report_line!("Carbon VI {}  •  Файлы и события последнего запуска. Версия игры проверяется внутри игры.",env!("CARGO_PKG_VERSION"));
     let mut roots = vec![PathBuf::from("C:/Games"),PathBuf::from("D:/Games")];
     let mut known = Vec::new();
@@ -112,6 +145,9 @@ fn main() {
         known.push(home.join("AppData/Local/Suspect/mods"));
     }
     if let Some(local) = env::var_os("LOCALAPPDATA") {known.push(PathBuf::from(local).join("Suspect/mods"));}
+    if let Some(home) = env::var_os("SUSPECT_HOME").map(PathBuf::from).filter(|p| p.is_absolute()) {
+        known.push(home.join("mods"));
+    }
     for path in env::args_os().skip(1).map(PathBuf::from) {
         known.push(if path.join("mods").is_dir() {path.join("mods")} else {path});
     }
@@ -119,6 +155,24 @@ fn main() {
     if paths.is_empty() {report_line!("Папка mods не найдена. Перетащите её на Check-Carbon-VI.exe.");}
     for path in paths {report(&path);}
     if io::stdin().is_terminal() { report_line!("\nEnter — закрыть"); let _ = io::stdin().read_line(&mut String::new()); }
+}
+
+#[test]
+fn diagnose_latest_phone_session() {
+    let lock = "signature mismatch phone.lock at +0x00004B40\nphone=unavailable";
+    assert!(phone_status(lock).starts_with("[LOCK]"));
+    let ready = format!("{lock}\nvise_core bootstrap started\nCarbon VI: phone app registered, id=1");
+    assert!(phone_status(&ready).starts_with("[READY]"));
+    for (event, status) in [
+        ("frame drawn to the phone texture", "[GLASS]"),
+        ("frame drawn via VISE screen_rect", "[PANEL]"),
+        ("phone texture was not available", "[DRAW]"),
+        ("phone app registration failed", "[UNAVAILABLE]"),
+    ] {
+        assert!(phone_status(&format!("{ready}\nCarbon VI: {event}")).starts_with(status));
+    }
+    assert!(phone_status(&format!("{ready}\nbootstrap started")).starts_with("[PENDING]"));
+    assert!(phone_status("").starts_with("[MISSING]"));
 }
 
 #[test]

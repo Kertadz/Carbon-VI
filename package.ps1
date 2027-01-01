@@ -114,11 +114,11 @@ $hashes = foreach ($edition in 'Spotify','Yandex','Duo') {
         }
         Copy-Item -LiteralPath (Join-Path $runner 'plugins/vise-luau.asi') -Destination $plugins
         Copy-Item -LiteralPath (Join-Path $runner 'scripts/lib') -Destination $scripts -Recurse
+        foreach ($tool in 'Start-Suspect-VISE.cmd','Check-Suspect-VISE.cmd') {
+            $contents = [IO.File]::ReadAllText((Join-Path $PSScriptRoot "tools/$tool"))
+            [IO.File]::WriteAllText((Join-Path $data $tool), ($contents -replace "\r?\n","`r`n"), [Text.UTF8Encoding]::new($false))
+        }
         if ($stock) {
-            foreach ($tool in 'Start-Suspect-VISE.cmd','Check-Suspect-VISE.cmd') {
-                $contents = [IO.File]::ReadAllText((Join-Path $PSScriptRoot "tools/$tool"))
-                [IO.File]::WriteAllText((Join-Path $data $tool), ($contents -replace "\r?\n","`r`n"), [Text.UTF8Encoding]::new($false))
-            }
             # VISE Menu is the external HUD renderer in frame-generation mode.
             Copy-Item -LiteralPath "$runner/plugins/vise-menu.asi" -Destination $plugins
             Copy-Item -LiteralPath "$runner/plugins/locales" -Destination $plugins -Recurse

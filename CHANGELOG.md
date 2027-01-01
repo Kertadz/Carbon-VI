@@ -1,3 +1,8 @@
+# Carbon VI 1.4.1 — Suspect Classic
+
+- All full editions now include a one-run Classic launcher override and phone diagnostics. Portable draws on the phone with Phone Glass. In-game testing used Duo Portable and Suspect PR #110. The stock Classic 3.2.1 launch plan accepted the override. Light remains at 1.3.0.
+- В полных версиях появился запуск с настройкой совместимости для Classic на одну сессию. Диагностика различает конфликт phone.lock, регистрацию, панель VISE и отрисовку на телефоне. В игре проверена Duo Portable с PR #110. На штатном Classic 3.2.1 проверена передача настройки лаунчером. Light остаётся на 1.3.0.
+
 # Carbon VI 1.4.0
 
 Full editions add a heart to the player, distinguish confirmed favorites from pending requests, refresh the AMOLED and Classic themes and reacquire desktop volume controls after a window change. Stale mixer replies are discarded. Light remains on 1.3.0.

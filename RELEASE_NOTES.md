@@ -1,31 +1,25 @@
-## Русский
+## Suspect Classic · Carbon VI 1.4.1
 
-Обновление полных версий Carbon VI для Windows x64. Выберите один архив.
+**Portable / Phone Glass** — [Duo](https://github.com/Kertadz/Carbon-VI/releases/download/v1.4.1/Carbon-VI-v1.4.1-Duo-Portable-Windows-x64.zip) · [Spotify](https://github.com/Kertadz/Carbon-VI/releases/download/v1.4.1/Carbon-VI-v1.4.1-Spotify-Portable-Windows-x64.zip) · [Yandex](https://github.com/Kertadz/Carbon-VI/releases/download/v1.4.1/Carbon-VI-v1.4.1-Yandex-Portable-Windows-x64.zip)
 
-- **Phone Glass** — [Duo](https://github.com/Kertadz/Carbon-VI/releases/download/v1.4.0/Carbon-VI-v1.4.0-Duo-Portable-Windows-x64.zip) · [Spotify](https://github.com/Kertadz/Carbon-VI/releases/download/v1.4.0/Carbon-VI-v1.4.0-Spotify-Portable-Windows-x64.zip) · [Yandex](https://github.com/Kertadz/Carbon-VI/releases/download/v1.4.0/Carbon-VI-v1.4.0-Yandex-Portable-Windows-x64.zip)
-- **VISE 1.2.1** для портов с поддержкой screen_rect и запасным открытием по F8 — [Duo](https://github.com/Kertadz/Carbon-VI/releases/download/v1.4.0/Carbon-VI-v1.4.0-Duo-VISE-1.2.1-Windows-x64.zip) · [Spotify](https://github.com/Kertadz/Carbon-VI/releases/download/v1.4.0/Carbon-VI-v1.4.0-Spotify-VISE-1.2.1-Windows-x64.zip) · [Yandex](https://github.com/Kertadz/Carbon-VI/releases/download/v1.4.0/Carbon-VI-v1.4.0-Yandex-VISE-1.2.1-Windows-x64.zip)
-- [Light остаётся на версии 1.3.0](https://github.com/Kertadz/Carbon-VI/releases/tag/v1.3.0).
+**VISE 1.2.1 / screen panel** — [Duo](https://github.com/Kertadz/Carbon-VI/releases/download/v1.4.1/Carbon-VI-v1.4.1-Duo-VISE-1.2.1-Windows-x64.zip) · [Spotify](https://github.com/Kertadz/Carbon-VI/releases/download/v1.4.1/Carbon-VI-v1.4.1-Spotify-VISE-1.2.1-Windows-x64.zip) · [Yandex](https://github.com/Kertadz/Carbon-VI/releases/download/v1.4.1/Carbon-VI-v1.4.1-Yandex-VISE-1.2.1-Windows-x64.zip)
 
-### Что нового
+[Light 1.3.0](https://github.com/Kertadz/Carbon-VI/releases/tag/v1.3.0) · [Инструкция](https://github.com/Kertadz/Carbon-VI/blob/v1.4.1/docs/INSTALL.md#suspect-classic-1) · [Setup](https://github.com/Kertadz/Carbon-VI/blob/v1.4.1/docs/INSTALL.md#suspect-classic)
 
-- **Избранное.** Выберите сердечко в правом верхнем углу плеера или откройте «Настройки → Моя музыка → В избранное». Трек сохраняется только в выбранном настольном сервисе. Заполненное сердце означает подтверждение плеера. «Запрос отправлен» означает, что подтверждения нет. Если Windows не показывает безопасную команду добавления, мод пропустит нажатие.
-- **Оформление.** В «Настройки → Оформление» доступны Glass, AMOLED с чёрным фоном и Classic в стиле винтажной стереосистемы. Тема сохраняется отдельно для каждого плеера.
-- **Громкость.** Телефон повторно находит ползунок после обновления окна плеера и игнорирует запоздавшие данные при смене режима. В режимах «Радио» и «Напрямую» название сервиса над шкалой означает синхронизацию с приложением. Если ползунок недоступен, используется микшер этого приложения в Windows.
+### Русский
 
-Закройте игру, сохраните настройки и распакуйте одну сборку в `mods`. Требуются Windows 11 x64, совместимый загрузчик ASI и GTA VI Xbox 1.0.2.1. Поддержка Яндекс Музыки экспериментальная. Работа сердечка и синхронизации зависит от версии настольного плеера и доступности его элементов управления в Windows. Проверка с реальными плеерами в игре ещё нужна.
+Для плеера на экране игрового телефона в Suspect Classic скачайте **Portable**. Duo поддерживает Spotify и Яндекс Музыку. Вариант VISE 1.2.1 может выводить плеер сбоку.
 
-[Инструкция](https://github.com/Kertadz/Carbon-VI/blob/v1.4.0/docs/INSTALL.md#русский)
+1. Выберите Classic и откройте папку модов. Закройте игру и лаунчер. Сохраните настройки, уберите предыдущую сборку и распакуйте один архив в `mods`. Отключите Light и другие копии VISE.
+2. Запустите игру как обычно. Если иконка отсутствует, откройте `mods/CarbonVI/Check-Suspect-VISE.cmd`.
+3. При **[LOCK]** закройте игру и лаунчер, включая значок в трее. Откройте `mods/CarbonVI/Start-Suspect-VISE.cmd` или перетащите на него `Suspect-Launcher.exe`. Откройте Carbon VI с иконки телефона.
 
-![Glass · AMOLED · Classic](https://raw.githubusercontent.com/Kertadz/Carbon-VI/v1.4.0/docs/media/phone-themes.png)
+Режим совместимости отключает несколько оптимизаций на один запуск и может снизить FPS. Штатный ярлык возвращает обычный режим. В плане запуска Classic 3.2.1 проверена передача параметра. В игре проверено открытие Duo 1.4.0 с Phone Glass на сборке из [PR #110](https://github.com/DKSus17/Suspect/pull/110#issuecomment-8276115301). Патч движка в архивы не входит. Native не проверяли. Light без изменений.
 
-## English
+![Carbon VI Duo · Suspect Classic with PR 110 and Phone Glass](https://raw.githubusercontent.com/Kertadz/Carbon-VI/v1.4.1/docs/media/suspect-classic-phone.png)
 
-Full Windows x64 editions only. Choose one Phone Glass or VISE 1.2.1 build above. [Light remains on 1.3.0](https://github.com/Kertadz/Carbon-VI/releases/tag/v1.3.0).
+### English
 
-- **Favorites.** Select the heart in the top right or use Settings → My music → Add to favorites. Only the selected desktop service stores likes. A filled heart means the player confirmed the like. An unconfirmed request is marked as sent. If the player exposes no safe add action, Carbon VI skips the click.
-- **Appearance.** Choose Glass, pure black AMOLED or a vintage stereo in Classic. Each service remembers its theme.
-- **Volume.** Radio and Direct rediscover the app slider after window changes and ignore stale readings. The service name indicates native volume sync. App mixer controls only that app in Windows when the native slider is unavailable.
+Use **Portable** for the in-game phone. Install one full edition in the Classic mods folder. If the icon is missing, run `CarbonVI/Check-Suspect-VISE.cmd`. For **[LOCK]**, close the game and launcher, then run `CarbonVI/Start-Suspect-VISE.cmd` or drag your launcher EXE onto it.
 
-Close the game, back up your settings and extract one archive into `mods`. Requires Windows 11 x64, a compatible ASI loader and GTA VI Xbox 1.0.2.1. Yandex Music is experimental. Favorites and volume sync depend on which controls the desktop app exposes to Windows. Live in-game testing with the desktop players is pending.
-
-[Installation guide](https://github.com/Kertadz/Carbon-VI/blob/v1.4.0/docs/INSTALL.md#english)
+This one-run workaround disables several optimizations and may lower FPS. Use the normal shortcut to restore defaults. Classic 3.2.1 accepted the flag in its launch plan. The in-game screenshot shows Duo 1.4.0 with Phone Glass and the separate Suspect PR #110 build. No engine patch is bundled. Native remains untested. Light is unchanged.
